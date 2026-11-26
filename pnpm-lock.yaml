@@ -852,6 +852,9 @@ importers:
       markstream-vue:
         specifier: 2.0.25
         version: 2.0.25(vue-i18n@11.4.10(vue@3.5.41(typescript@6.0.3)))(vue@3.5.41(typescript@6.0.3))
+      markstream-vue:
+        specifier: 2.0.25
+        version: 2.0.25(vue-i18n@11.4.10(vue@3.5.41(typescript@6.0.3)))(vue@3.5.41(typescript@6.0.3))
       pinia:
         specifier: ^4.1.1
         version: 4.1.1(@vue/devtools-api@8.2.1)(typescript@6.0.3)(vue@3.5.48(typescript@6.0.3))
@@ -12151,6 +12154,13 @@ snapshots:
     transitivePeerDependencies:
       - preact-render-to-string
 
+  '@bpmn-io/diagram-js-ui@0.2.4':
+    dependencies:
+      htm: 3.1.1
+      preact: 10.29.8
+    transitivePeerDependencies:
+      - preact-render-to-string
+
   '@bufbuild/protobuf@2.14.0': {}
 
   '@cacheable/memory@2.2.0':
@@ -12278,6 +12288,8 @@ snapshots:
       '@changesets/types': 7.1.0
       human-id: 4.2.2
       yaml: 2.9.1
+
+  '@chenglou/pretext@1.0.0': {}
 
   '@clack/core@1.6.0':
     dependencies:
