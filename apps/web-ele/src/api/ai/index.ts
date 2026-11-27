@@ -46,6 +46,26 @@ export interface AiSkill {
   scope?: string;
   version?: string;
   enabled?: number;
+  packagePath?: string;
+  packageSha256?: string;
+  packageSize?: number;
+  unpackedDir?: string;
+  publishScope?: 'PUBLIC' | 'DEPARTMENT' | 'PRIVATE';
+  allowedDeptsJson?: string;
+  ownerUserId?: string;
+}
+
+export interface AiSkillVersion {
+  id?: string;
+  skillCode: string;
+  version: string;
+  packagePath?: string;
+  unpackedDir?: string;
+  sha256?: string;
+  packageSize?: number;
+  changelog?: string;
+  published?: number;
+  createTime?: string;
 }
 
 export interface AiPrompt {
@@ -121,7 +141,10 @@ export interface AiWorkspace {
   image?: string;
   status?: string;
   sandboxCreateMs?: number;
+  skillsProvisionedAt?: string;
+  skillsManifestJson?: string;
   lastUsedAt?: string;
+  createdAt?: string;
 }
 
 export interface AiWorkspaceFile {
@@ -253,7 +276,38 @@ export const aiMcpApi = {
   },
 };
 
-export const aiSkillApi = crud<AiSkill>('/ai/skill');
+export const aiSkillApi = {
+  ...crud<AiSkill>('/ai/skill'),
+  visible: () => requestClient.post<AiSkill[]>('/ai/skill/visible', {}),
+  versions: (skillCode: string) =>
+    requestClient.post<AiSkillVersion[]>('/ai/skill/version/list', { skillCode }),
+  upload: (skillCode: string, version: string, changelog: string, file: File) => {
+    const form = new FormData();
+    form.append('skillCode', skillCode);
+    form.append('version', version);
+    form.append('changelog', changelog);
+    form.append('file', file);
+    return requestClient.post<AiSkillVersion>('/ai/skill/version/upload', form);
+  },
+  publish: (skillCode: string, version: string) =>
+    requestClient.post<AiSkill>('/ai/skill/version/publish', { skillCode, version }),
+  packageFiles: (skillCode: string, version: string) =>
+    requestClient.post<string[]>('/ai/skill/package/files', { skillCode, version }),
+  readFile: (skillCode: string, version: string, path: string) =>
+    requestClient.post<{ content: string }>('/ai/skill/package/file/read', {
+      skillCode,
+      version,
+      path,
+    }),
+  writeFile: async (skillCode: string, version: string, path: string, content: string) => {
+    await requestClient.post<unknown>('/ai/skill/package/file/write', {
+      skillCode,
+      version,
+      path,
+      content,
+    });
+  },
+};
 
 export const aiPromptApi = {
   ...crud<AiPrompt>('/ai/prompt'),
@@ -341,6 +395,21 @@ export const aiWorkspaceApi = {
   list: () => requestClient.post<AiWorkspace[]>('/ai/workspace/list', {}),
   detail: (workspaceId: string) =>
     requestClient.post<AiWorkspace>('/ai/workspace/detail', { workspaceId }),
+  activate: (workspaceId: string) =>
+    requestClient.post<AiWorkspace>('/ai/workspace/activate', { workspaceId }),
+  create: (payload: { name?: string; sandboxType?: 'LOCAL' | 'REMOTE'; id?: string }) =>
+    requestClient.post<AiWorkspace>('/ai/workspace/create', payload),
+  remove: async (workspaceId: string) => {
+    await requestClient.post<unknown>('/ai/workspace/delete', { workspaceId });
+  },
+  conversations: (workspaceId: string) =>
+    requestClient.post<AiConversation[]>('/ai/workspace/conversation/list', { workspaceId }),
+  createConversation: (workspaceId: string, expertCode: string, title?: string) =>
+    requestClient.post<AiConversation>('/ai/workspace/conversation/create', {
+      workspaceId,
+      expertCode,
+      title,
+    }),
   files: (workspaceId: string, path = '') =>
     requestClient.post<AiWorkspaceFile[]>('/ai/workspace/file/list', {
       workspaceId,

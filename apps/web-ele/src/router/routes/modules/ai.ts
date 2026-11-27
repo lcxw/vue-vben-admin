@@ -22,6 +22,12 @@ const routes: RouteRecordRaw[] = [
         component: () => import('#/views/ai/chat/index.vue'),
       },
       {
+        meta: { icon: 'lucide:folder-open', title: '工作区' },
+        name: 'AiWorkspace',
+        path: 'workspace',
+        component: () => import('#/views/ai/workspace/index.vue'),
+      },
+      {
         meta: { icon: 'lucide:activity', title: 'Agent Trace' },
         name: 'AiTrace',
         path: 'trace',
