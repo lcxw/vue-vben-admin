@@ -1,7 +1,14 @@
 <script setup lang="ts">
-import type { AiConversation, AiExpert, AiWorkspaceFile } from '#/api/ai';
+import type {
+  AiConversation,
+  AiExpert,
+  AiSkill,
+  AiWorkspace,
+  AiWorkspaceFile,
+} from '#/api/ai';
 
 import { nextTick, onMounted, ref } from 'vue';
+import { useRoute } from 'vue-router';
 
 import { useAccessStore } from '@vben/stores';
 
@@ -21,6 +28,7 @@ import {
   AI_AGUI_RUN_URL,
   aiConversationApi,
   aiExpertApi,
+  aiSkillApi,
   aiWorkspaceApi,
   aiWorkspaceAttachmentApi,
 } from '#/api/ai';
@@ -88,7 +96,12 @@ interface ActiveRun {
 }
 
 const accessStore = useAccessStore();
+const route = useRoute();
 const experts = ref<AiExpert[]>([]);
+const skills = ref<AiSkill[]>([]);
+const selectedSkills = ref<string[]>([]);
+const workspaces = ref<AiWorkspace[]>([]);
+const currentWorkspace = ref<AiWorkspace>();
 const conversations = ref<AiConversation[]>([]);
 const selectedExpert = ref('');
 const threadId = ref<string>(crypto.randomUUID());
@@ -145,8 +158,25 @@ function newChat() {
   workspaceId.value = threadId.value;
   workspaceTree.value = [];
   workspaceReady.value = false;
+  currentWorkspace.value = undefined;
   messages.value = [];
   input.value = '';
+}
+
+/** 把新会话放入指定工作区：threadId 保持独立，workspaceId 指向所选工作区。 */
+function startInWorkspace(ws: AiWorkspace) {
+  if (uploading.value) {
+    return;
+  }
+  cancelActiveRun();
+  threadId.value = crypto.randomUUID();
+  workspaceId.value = ws.id;
+  currentWorkspace.value = ws;
+  workspaceTree.value = [];
+  workspaceReady.value = true;
+  messages.value = [];
+  input.value = '';
+  void loadWorkspaceFiles();
 }
 
 function normalizeWorkspacePath(path: string) {
@@ -223,16 +253,47 @@ async function downloadWorkspaceFile(file: AiWorkspaceFile) {
 }
 
 async function loadMeta() {
-  experts.value = await aiExpertApi.options();
+  const [loadedExperts, loadedConversations, loadedWorkspaces] = await Promise.all([
+    aiExpertApi.options(),
+    aiConversationApi.list(),
+    aiWorkspaceApi.list(),
+  ]);
+  experts.value = loadedExperts;
+  conversations.value = loadedConversations;
+  workspaces.value = loadedWorkspaces;
   if (!selectedExpert.value && experts.value.length > 0) {
     selectedExpert.value = experts.value[0]?.code || '';
   }
-  conversations.value = await aiConversationApi.list();
+  skills.value = await aiSkillApi.visible().catch(() => []);
+
+  // 从工作区管理页跳转时恢复会话与工作区。
+  const queryConversation = route.query.conversationId as string | undefined;
+  const queryWorkspace = route.query.workspaceId as string | undefined;
+  if (queryConversation) {
+    threadId.value = queryConversation;
+  }
+  if (queryWorkspace) {
+    workspaceId.value = queryWorkspace;
+  }
   const current = conversations.value.find(
     (item) => item.id === threadId.value,
   );
-  if (current?.workspaceId) {
+  if (current?.workspaceId && !queryWorkspace) {
     workspaceId.value = current.workspaceId;
+  }
+  await refreshCurrentWorkspace();
+}
+
+async function refreshCurrentWorkspace() {
+  if (!workspaceId.value) {
+    currentWorkspace.value = undefined;
+    return;
+  }
+  try {
+    currentWorkspace.value = await aiWorkspaceApi.activate(workspaceId.value);
+    workspaceReady.value = true;
+  } catch {
+    currentWorkspace.value = workspaces.value.find((item) => item.id === workspaceId.value);
   }
 }
 
@@ -247,6 +308,8 @@ async function openConversation(conv: AiConversation) {
   messages.value = [];
   workspaceTree.value = [];
   workspaceReady.value = true;
+  // 回到历史对话：先激活工作区（本地自动挂载/远程自动重建），再加载消息与文件树。
+  await refreshCurrentWorkspace();
   const rows = await aiConversationApi.messages(conv.id);
   if (threadId.value !== conv.id) {
     return;
@@ -525,6 +588,9 @@ async function send() {
       'Content-Type': 'application/json',
       'X-Agent-Id': expertCode,
       ...(targetWorkspaceId ? { 'X-Workspace-Id': targetWorkspaceId } : {}),
+      ...(selectedSkills.value.length
+        ? { 'X-Skill-Codes': selectedSkills.value.join(',') }
+        : {}),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
   });
@@ -712,6 +778,45 @@ onMounted(async () => {
           :value="expert.code"
         />
       </ElSelect>
+      <div class="side-section-title">工作区（选择后新会话将在其中进行）</div>
+      <ElSelect
+        :model-value="currentWorkspace?.id || ''"
+        size="small"
+        style="width: 100%"
+        placeholder="自动（每会话一个工作区）"
+        clearable
+        @update:model-value="(value: string) => {
+          if (!value) {
+            newChat();
+          } else {
+            const ws = workspaces.find((item) => item.id === value);
+            if (ws) startInWorkspace(ws);
+          }
+        }"
+      >
+        <ElOption
+          v-for="ws in workspaces"
+          :key="ws.id"
+          :label="`${ws.name}（${ws.sandboxType === 'REMOTE' ? '远程' : '本地'}）`"
+          :value="ws.id"
+        />
+      </ElSelect>
+      <div class="side-section-title">本次使用技能（可选）</div>
+      <ElSelect
+        v-model="selectedSkills"
+        size="small"
+        style="width: 100%"
+        multiple
+        collapse-tags
+        placeholder="默认使用专家绑定技能"
+      >
+        <ElOption
+          v-for="skill in skills"
+          :key="skill.code"
+          :label="skill.name"
+          :value="skill.code"
+        />
+      </ElSelect>
       <div class="side-section-title">历史会话</div>
       <div class="conv-list">
         <div
@@ -846,6 +951,12 @@ onMounted(async () => {
             <div class="workspace-subtitle">
               <ElTag size="small" effect="plain">
                 {{ workspaceId ? workspaceId.slice(0, 8) : '未绑定' }}
+              </ElTag>
+              <ElTag v-if="currentWorkspace" size="small" effect="plain">
+                {{ currentWorkspace.sandboxType === 'REMOTE' ? '远程沙箱' : '本地沙箱' }}
+              </ElTag>
+              <ElTag v-if="currentWorkspace?.status" size="small" effect="plain">
+                {{ currentWorkspace.status }}
               </ElTag>
             </div>
           </div>
