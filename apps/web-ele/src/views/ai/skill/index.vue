@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import type { AiSkill, AiSkillVersion } from '#/api/ai';
+import type { AiSkill, AiSkillVersion, SkillInspection } from '#/api/ai';
 
 import { onMounted, ref } from 'vue';
 
 import {
+  ElAlert,
   ElButton,
   ElDialog,
   ElInput,
@@ -31,6 +32,10 @@ const selectedFile = ref('');
 const selectedVersion = ref('');
 const fileContent = ref('');
 const editOpen = ref(false);
+const inspectionOpen = ref(false);
+const inspection = ref<SkillInspection | null>(null);
+const inspecting = ref(false);
+const inspectingSkill = ref<AiSkill | null>(null);
 
 const scopeLabel: Record<string, string> = {
   PUBLIC: '公开',
@@ -48,6 +53,26 @@ async function loadSkills() {
     loading.value = false;
   }
 }
+
+/** 正文体检只读，不改技能记录；frontmatter 问题在保存时才会被后端拦截。 */
+async function openInspect(skill: AiSkill) {
+  inspectingSkill.value = skill;
+  inspection.value = null;
+  inspectionOpen.value = true;
+  inspecting.value = true;
+  try {
+    inspection.value = await aiSkillApi.check(skill);
+  } catch (error: any) {
+    ElMessage.error(error?.message || '正文体检失败');
+  } finally {
+    inspecting.value = false;
+  }
+}
+
+const configApi = {
+  ...aiSkillApi,
+  extra: [{ label: '正文体检', onClick: (row: any) => openInspect(row as AiSkill) }],
+};
 
 async function openVersions(skill: AiSkill) {
   current.value = skill;
@@ -152,7 +177,7 @@ onMounted(loadSkills);
     <ConfigPage
       v-if="view === 'config'"
       title="技能配置"
-      :api="aiSkillApi"
+      :api="configApi"
       :columns="[
         { prop: 'code', label: '编码' },
         { prop: 'name', label: '名称' },
@@ -300,6 +325,37 @@ onMounted(loadSkills);
         </ElButton>
       </template>
     </ElDialog>
+
+    <ElDialog
+      v-model="inspectionOpen"
+      :title="`正文体检 · ${inspectingSkill?.name || inspectingSkill?.code || ''}`"
+      width="680px"
+    >
+      <ElAlert
+        v-if="inspection"
+        :type="inspection.errors.length ? 'error' : inspection.warnings.length ? 'warning' : 'success'"
+        :title="inspection.errors.length ? '存在阻断问题' : inspection.warnings.length ? '仅有提示' : '正文正常'"
+        :closable="false"
+        show-icon
+      />
+      <p v-else class="inspect-hint">{{ inspecting ? '正在体检…' : '暂无体检结果' }}</p>
+      <div v-if="inspection" class="inspect-list">
+        <div v-for="error in inspection.errors" :key="`e-${error}`" class="inspect-error">
+          {{ error }}
+        </div>
+        <div v-for="warning in inspection.warnings" :key="`w-${warning}`" class="inspect-warning">
+          {{ warning }}
+        </div>
+      </div>
+      <div v-if="inspection && Object.keys(inspection.values).length" class="inspect-values">
+        <ElTag v-for="(value, key) in inspection.values" :key="key" size="small" effect="plain">
+          {{ key }}: {{ value }}
+        </ElTag>
+      </div>
+      <p v-if="inspection?.referencedByExperts.length" class="inspect-hint">
+        被智能体引用：{{ inspection.referencedByExperts.join('、') }}
+      </p>
+    </ElDialog>
   </div>
 </template>
 
@@ -377,5 +433,27 @@ onMounted(loadSkills);
   flex: 0 0 80px;
   font-size: 13px;
   text-align: right;
+}
+.inspect-list {
+  margin-top: 10px;
+  font-size: 12px;
+  line-height: 1.7;
+}
+.inspect-error {
+  color: var(--el-color-danger);
+}
+.inspect-warning {
+  color: var(--el-color-warning);
+}
+.inspect-values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+.inspect-hint {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 </style>
