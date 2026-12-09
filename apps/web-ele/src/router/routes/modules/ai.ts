@@ -64,6 +64,16 @@ const routes: RouteRecordRaw[] = [
         component: () => import('#/views/ai/expert/index.vue'),
       },
       {
+        meta: {
+          activePath: '/ai/expert',
+          hideInMenu: true,
+          title: 'Agent 配置',
+        },
+        name: 'AiExpertConfig',
+        path: 'expert/config/:id?',
+        component: () => import('#/views/ai/expert/detail.vue'),
+      },
+      {
         meta: { icon: 'lucide:database', title: '知识库' },
         name: 'AiKnowledge',
         path: 'knowledge',

@@ -36,7 +36,12 @@ interface ConfigApi {
   update: (entity: any) => Promise<any>;
   remove: (id: string) => Promise<void>;
   toggle?: (id: string, enabled: number) => Promise<void>;
-  extra?: { label: string; call: (row: any) => Promise<any> }[];
+  /** onClick 用于页面自己弹窗处理；配置后不再走通用结果弹窗与自动刷新。 */
+  extra?: {
+    label: string;
+    call?: (row: any) => Promise<any>;
+    onClick?: (row: any) => void | Promise<void>;
+  }[];
 }
 
 const props = defineProps<{
@@ -120,11 +125,19 @@ async function toggleRow(row: any) {
 }
 
 async function extraAction(
-  action: { label: string; call: (row: any) => Promise<any> },
+  action: {
+    label: string;
+    call?: (row: any) => Promise<any>;
+    onClick?: (row: any) => void | Promise<void>;
+  },
   row: any,
 ) {
   try {
-    const result = await action.call(row);
+    if (action.onClick) {
+      await action.onClick(row);
+      return;
+    }
+    const result = await action.call?.(row);
     if (Array.isArray(result)) {
       resultText.value = result
         .map((item) =>

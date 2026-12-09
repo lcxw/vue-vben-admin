@@ -24,17 +24,51 @@ export interface McpToolInfo {
   inputSchema?: Record<string, unknown>;
 }
 
+/** MCP 连通性检测结果，后端同时写回 last_check_* 列留痕。 */
+export interface McpCheckResult {
+  code: string;
+  success: boolean;
+  toolCount: number;
+  elapsedMs: number;
+  error?: string;
+  tools: McpToolInfo[];
+}
+
+/** 'all' = 全部启用工具；数组 = 白名单；null 等同 'all'。 */
+export type ResourceSelection = 'all' | string[];
+
 export interface AiMcpServer {
   id?: string;
   code: string;
   name: string;
-  transport?: string;
+  description?: string;
+  icon?: string;
+  category?: string;
+  ownerUserId?: string;
+  ownerName?: string;
+  sortOrder?: number;
+  remark?: string;
+  transport?: 'SSE' | 'STDIO' | 'STREAMABLE_HTTP';
   commandLine?: string;
   argsJson?: string;
   url?: string;
+  /** 只写不读：详情接口永远返回 null，凭据通过 headerKeys 展示。 */
   headersJson?: string;
   timeoutMs?: number;
+  toolAllowlistJson?: string;
+  toolCount?: number;
+  lastCheckAt?: string;
+  lastCheckStatus?: 'FAILED' | 'SUCCESS' | 'UNKNOWN';
+  lastCheckError?: string;
+  lastCheckMs?: number;
   enabled?: number;
+  createTime?: string;
+  updateTime?: string;
+  headerKeys?: string[];
+  referencedByExperts?: string[];
+  canManage?: boolean;
+  /** 提交 true 时后端清空 headersJson。 */
+  clearHeaders?: boolean;
 }
 
 export interface AiSkill {
@@ -45,6 +79,12 @@ export interface AiSkill {
   contentMd?: string;
   scope?: string;
   version?: string;
+  icon?: string;
+  category?: string;
+  tagsJson?: string;
+  ownerName?: string;
+  sortOrder?: number;
+  remark?: string;
   enabled?: number;
   packagePath?: string;
   packageSha256?: string;
@@ -53,6 +93,17 @@ export interface AiSkill {
   publishScope?: 'PUBLIC' | 'DEPARTMENT' | 'PRIVATE';
   allowedDeptsJson?: string;
   ownerUserId?: string;
+  referencedByExperts?: string[];
+  canManage?: boolean;
+}
+
+/** 技能正文体检：frontmatter 解析结果 + 被引用智能体。 */
+export interface SkillInspection {
+  hasFrontmatter: boolean;
+  values: Record<string, string>;
+  errors: string[];
+  warnings: string[];
+  referencedByExperts: string[];
 }
 
 export interface AiSkillVersion {
@@ -78,6 +129,14 @@ export interface AiPrompt {
   status?: string;
 }
 
+/** 当前登录用户对某个智能体的操作能力，由后端按 owner + 可见范围计算。 */
+export interface ExpertCapabilities {
+  canManage: boolean;
+  canRun: boolean;
+  canTransfer: boolean;
+  builtin: boolean;
+}
+
 export interface AiExpert {
   id?: string;
   code: string;
@@ -95,6 +154,43 @@ export interface AiExpert {
   enabled?: number;
   createTime?: string;
   updateTime?: string;
+  // ---- 基本信息 ----
+  icon?: string;
+  category?: string;
+  tagsJson?: string;
+  welcomeText?: string;
+  exampleQuestionsJson?: string;
+  remark?: string;
+  sortOrder?: number;
+  ownerUserId?: string;
+  ownerName?: string;
+  visibility?: 'PUBLIC' | 'DEPARTMENT' | 'PRIVATE';
+  sharedDeptIdsJson?: string;
+  // ---- 模型与提示词 ----
+  systemPromptOverride?: string;
+  modelRetryTimes?: number;
+  fallbackModelCode?: string;
+  modelParamsOverrideJson?: string;
+  modelTimeoutMs?: number;
+  // ---- 能力绑定 ----
+  preloadSkillCodesJson?: string;
+  builtinToolsJson?: string;
+  enableWebTools?: number;
+  enablePlanMode?: number;
+  enableSkillManageTool?: number;
+  toolTimeoutMs?: number;
+  // ---- 上下文控制 ----
+  maxContextTokens?: number;
+  compactionEnabled?: number;
+  compactionTriggerTokens?: number;
+  compactionTriggerMessages?: number;
+  compactionKeepMessages?: number;
+  compactionSummaryPrompt?: string;
+  toolResultEvictionEnabled?: number;
+  toolResultMaxChars?: number;
+  toolResultPreviewChars?: number;
+  // ---- 派生字段 ----
+  capabilities?: ExpertCapabilities;
 }
 
 export interface ExpertValidationResult {
@@ -120,6 +216,7 @@ export interface ExpertFormOptions {
   skills: ExpertFormOption[];
   mcpServers: ExpertFormOption[];
   knowledgeBases: ExpertFormOption[];
+  builtinTools: ExpertFormOption[];
 }
 
 export interface AiConversation {
@@ -269,8 +366,20 @@ export const aiModelApi = {
 
 export const aiMcpApi = {
   ...crud<AiMcpServer>('/ai/mcp'),
+  detail: (id: string) =>
+    requestClient.post<AiMcpServer>('/ai/mcp/detail', { id }),
+  references: (id: string) =>
+    requestClient.post<string[]>('/ai/mcp/references', { id }),
   tools: (code: string) =>
     requestClient.post<McpToolInfo[]>('/ai/mcp/tools', { code }),
+  /** 连通性检测：后端把结果、耗时、错误写回库，列表页可留痕展示。 */
+  check: (id: string) =>
+    requestClient.post<McpCheckResult>('/ai/mcp/check', { id }),
+  saveToolAllowlist: (id: string, allowlistJson: string) =>
+    requestClient.post<AiMcpServer>('/ai/mcp/tool-allowlist', {
+      id,
+      allowlistJson,
+    }),
   reload: async () => {
     await requestClient.post<unknown>('/ai/mcp/reload', {});
   },
@@ -278,6 +387,12 @@ export const aiMcpApi = {
 
 export const aiSkillApi = {
   ...crud<AiSkill>('/ai/skill'),
+  detail: (id: string) => requestClient.post<AiSkill>('/ai/skill/detail', { id }),
+  references: (id: string) =>
+    requestClient.post<string[]>('/ai/skill/references', { id }),
+  /** 正文体检：frontmatter 校验 + 被引用反查，不阻断保存，供编辑器实时提示。 */
+  check: (entity: AiSkill) =>
+    requestClient.post<SkillInspection>('/ai/skill/check', entity),
   visible: () => requestClient.post<AiSkill[]>('/ai/skill/visible', {}),
   versions: (skillCode: string) =>
     requestClient.post<AiSkillVersion[]>('/ai/skill/version/list', { skillCode }),
@@ -317,12 +432,21 @@ export const aiPromptApi = {
 
 export const aiExpertApi = {
   ...crud<AiExpert>('/ai/expert'),
+  detail: (id: string) => requestClient.post<AiExpert>('/ai/expert/detail', { id }),
   options: () => requestClient.post<AiExpert[]>('/ai/expert/options', {}),
   formOptions: () =>
     requestClient.post<ExpertFormOptions>('/ai/expert/form-options', {}),
   validate: (entity: AiExpert) =>
     requestClient.post<ExpertValidationResult>('/ai/expert/validate', entity),
   copy: (id: string) => requestClient.post<AiExpert>('/ai/expert/copy', { id }),
+  share: (id: string, visibility: string, deptIds: string[] = []) =>
+    requestClient.post<AiExpert>('/ai/expert/share', { id, visibility, deptIds }),
+  transfer: (id: string, ownerUserId: string, ownerName: string) =>
+    requestClient.post<AiExpert>('/ai/expert/transfer', {
+      id,
+      ownerUserId,
+      ownerName,
+    }),
 };
 
 export interface AiKnowledgeBase {
