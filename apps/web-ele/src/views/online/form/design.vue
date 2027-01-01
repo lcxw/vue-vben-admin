@@ -56,8 +56,8 @@ import {
   deleteFormRelation,
   getFormDetail,
   publishForm,
-  renderForm,
   removeFormTable,
+  renderForm,
   saveFormFields,
   saveFormRelation,
   saveFormView,
@@ -764,6 +764,7 @@ function addWidgetKind(kind: string, parentKey?: string) {
       widget.props = { bordered: true, shadow: 'never' };
       widget.span = 24;
     } else if (kindTyped === 'tableContainer') {
+      widget.props = { tableRows: 2, tableCols: 2, cellGap: 8 };
       widget.span = 24;
     } else {
       widget.span = 24;

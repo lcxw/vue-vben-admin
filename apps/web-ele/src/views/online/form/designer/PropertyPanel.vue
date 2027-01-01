@@ -5,6 +5,7 @@ import type {
   DesignWidget,
   FormDesignDoc,
   RefConfig,
+  TableCellPlacement,
   TableColumnDesign,
   WidgetKind,
 } from './types';
@@ -36,6 +37,7 @@ import { autoFillLabel } from '#/api/online/types';
 
 import {
   FILTER_TYPE_OPTIONS,
+  findWidgetParent,
   findWidgetRecursive,
   isContainerKind,
   isNonFieldKind,
@@ -113,11 +115,81 @@ const boundSubTable = computed(() =>
   ),
 );
 
+/** 当前选中节点的直接父节点（递归，根层节点无父级）。 */
+const parentWidget = computed(() =>
+  widget.value
+    ? findWidgetParent(props.doc.widgetList, widget.value.key)
+    : undefined,
+);
+/** 直接父节点是否为表格容器。 */
+const parentIsTableContainer = computed(
+  () => parentWidget.value?.widgetType === 'tableContainer',
+);
+
+function parentBound(
+  raw: unknown,
+  min: number,
+  max: number,
+  fallback: number,
+): number {
+  const n = Number(raw);
+  return Number.isFinite(n)
+    ? Math.min(max, Math.max(min, Math.round(n)))
+    : fallback;
+}
+const parentRows = computed(() =>
+  parentBound(parentWidget.value?.props?.tableRows, 1, 12, 2),
+);
+const parentCols = computed(() =>
+  parentBound(parentWidget.value?.props?.tableCols, 1, 8, 2),
+);
+
+/** 子项在表格容器中的单元格定位（缺省回退 1,1,1,1）。 */
+const cellPlacement = computed<TableCellPlacement>(() => {
+  const raw = widget.value?.props?.cell as
+    | Partial<TableCellPlacement>
+    | undefined;
+  const num = (v: unknown): number => {
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? Math.round(n) : 1;
+  };
+  return {
+    row: num(raw?.row),
+    col: num(raw?.col),
+    rowSpan: num(raw?.rowSpan),
+    colSpan: num(raw?.colSpan),
+  };
+});
+
+/** 修改单元格定位：夹紧到父容器范围，span 不超出剩余边界。 */
+function updateCellPlacement(patch: Partial<TableCellPlacement>) {
+  const w = widget.value;
+  if (!w) return;
+  const next = { ...cellPlacement.value, ...patch };
+  next.row = Math.max(1, Math.min(next.row, parentRows.value));
+  next.col = Math.max(1, Math.min(next.col, parentCols.value));
+  next.rowSpan = Math.max(
+    1,
+    Math.min(next.rowSpan, parentRows.value - next.row + 1),
+  );
+  next.colSpan = Math.max(
+    1,
+    Math.min(next.colSpan, parentCols.value - next.col + 1),
+  );
+  w.props.cell = next;
+}
+
+/** 清空显式定位，回到自动布局。 */
+function resetCellPlacement() {
+  if (widget.value) delete widget.value.props.cell;
+}
+
 interface DataTableColDraft {
   fieldKey: string;
   sourceLabel: string;
   label: string;
   width: number | undefined;
+  widthUnit: '%' | 'px';
   align: '' | 'center' | 'left' | 'right';
   visible: boolean;
 }
@@ -156,6 +228,7 @@ const colDrafts = computed<DataTableColDraft[]>(() => {
       label: cfg?.label ?? (col?.label || ''),
       width:
         typeof cfg?.width === 'number' && cfg.width > 0 ? cfg.width : undefined,
+      widthUnit: cfg?.widthUnit === '%' ? '%' : 'px',
       align: cfg?.align || '',
       visible: cfg ? cfg.visible !== false : true,
     };
@@ -230,6 +303,21 @@ function resetDataTableColumns() {
   if (!w) return;
   delete w.props.columns;
   w.props.columnKeys = [];
+}
+
+/** 列宽单位上限：px 最大 600，% 最大 100。 */
+const WIDTH_UNIT_MAX: Record<'%' | 'px', number> = { px: 600, '%': 100 };
+
+/** 切换列宽单位：当前宽度超过新单位上限时夹紧，宽度为空保持空。 */
+function patchColumnUnit(
+  fieldKey: string,
+  unit: '%' | 'px',
+  currentWidth: number | undefined,
+) {
+  const max = WIDTH_UNIT_MAX[unit];
+  const width =
+    currentWidth === undefined ? undefined : Math.min(currentWidth, max);
+  patchColumn(fieldKey, { width, widthUnit: unit });
 }
 
 /** 引用配置（挂在 widget.props.refConfig，缺失时惰性创建） */
@@ -438,6 +526,72 @@ function removeTableOp(index: number) {
 <template>
   <!-- eslint-disable vue/no-mutating-props -- 设计器属性面板沿用对传入 doc 的受控原地编辑，保存由父级统一序列化 -->
   <div class="property-panel">
+    <!-- 表格容器子控件：单元格布局（字段控件 / 子容器选中均可见） -->
+    <div v-if="widget && parentIsTableContainer" class="cell-layout">
+      <div class="block-title">单元格布局</div>
+      <ElForm label-position="top" size="small" class="prop-form">
+        <div class="cell-layout-row">
+          <ElFormItem :label="`行（1..${parentRows}）`">
+            <ElInputNumber
+              :model-value="cellPlacement.row"
+              :min="1"
+              :max="parentRows"
+              controls-position="right"
+              class="w-full"
+              @update:model-value="
+                (v: number | undefined) =>
+                  updateCellPlacement({ row: Number(v) || 1 })
+              "
+            />
+          </ElFormItem>
+          <ElFormItem :label="`列（1..${parentCols}）`">
+            <ElInputNumber
+              :model-value="cellPlacement.col"
+              :min="1"
+              :max="parentCols"
+              controls-position="right"
+              class="w-full"
+              @update:model-value="
+                (v: number | undefined) =>
+                  updateCellPlacement({ col: Number(v) || 1 })
+              "
+            />
+          </ElFormItem>
+        </div>
+        <div class="cell-layout-row">
+          <ElFormItem label="跨行">
+            <ElInputNumber
+              :model-value="cellPlacement.rowSpan"
+              :min="1"
+              :max="parentRows - cellPlacement.row + 1"
+              controls-position="right"
+              class="w-full"
+              @update:model-value="
+                (v: number | undefined) =>
+                  updateCellPlacement({ rowSpan: Number(v) || 1 })
+              "
+            />
+          </ElFormItem>
+          <ElFormItem label="跨列">
+            <ElInputNumber
+              :model-value="cellPlacement.colSpan"
+              :min="1"
+              :max="parentCols - cellPlacement.col + 1"
+              controls-position="right"
+              class="w-full"
+              @update:model-value="
+                (v: number | undefined) =>
+                  updateCellPlacement({ colSpan: Number(v) || 1 })
+              "
+            />
+          </ElFormItem>
+        </div>
+        <button type="button" class="mini-btn" @click="resetCellPlacement">
+          自动布局
+        </button>
+      </ElForm>
+    </div>
+
     <!-- 布局容器 / 展示组件 -->
     <template v-if="widget && isContainer">
       <div class="panel-head">
@@ -466,6 +620,36 @@ function removeTableOp(index: number) {
             class="w-full"
           />
         </ElFormItem>
+
+        <template v-if="widget.widgetType === 'tableContainer'">
+          <ElFormItem label="行数（1-12）">
+            <ElInputNumber
+              v-model="widget.props.tableRows"
+              :min="1"
+              :max="12"
+              controls-position="right"
+              class="w-full"
+            />
+          </ElFormItem>
+          <ElFormItem label="列数（1-8）">
+            <ElInputNumber
+              v-model="widget.props.tableCols"
+              :min="1"
+              :max="8"
+              controls-position="right"
+              class="w-full"
+            />
+          </ElFormItem>
+          <ElFormItem label="单元格间距（0-32px）">
+            <ElInputNumber
+              v-model="widget.props.cellGap"
+              :min="0"
+              :max="32"
+              controls-position="right"
+              class="w-full"
+            />
+          </ElFormItem>
+        </template>
 
         <template v-if="widget.widgetType === 'card'">
           <div class="switch-row">
@@ -667,7 +851,7 @@ function removeTableOp(index: number) {
                 <ElInputNumber
                   :model-value="draft.width"
                   :min="0"
-                  :max="600"
+                  :max="draft.widthUnit === '%' ? 100 : 600"
                   controls-position="right"
                   placeholder="宽"
                   class="dt-col-width"
@@ -679,6 +863,21 @@ function removeTableOp(index: number) {
                       })
                   "
                 />
+                <ElSelect
+                  :model-value="draft.widthUnit"
+                  class="dt-col-unit"
+                  @update:model-value="
+                    (v: string | number | boolean) =>
+                      patchColumnUnit(
+                        draft.fieldKey,
+                        v === '%' ? '%' : 'px',
+                        draft.width,
+                      )
+                  "
+                >
+                  <ElOption label="px" value="px" />
+                  <ElOption label="%" value="%" />
+                </ElSelect>
                 <ElSelect
                   :model-value="draft.align"
                   @update:model-value="
@@ -1566,8 +1765,34 @@ function removeTableOp(index: number) {
   width: 90px;
 }
 
+.dt-col-unit {
+  width: 64px;
+}
+
 .dt-col-width .el-input__inner {
   text-align: center;
+}
+
+.cell-layout {
+  padding: 4px 2px 12px;
+  border-bottom: 1px solid #ebeef5;
+}
+
+.block-title {
+  padding: 6px 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #303133;
+}
+
+.cell-layout-row {
+  display: flex;
+  gap: 8px;
+}
+
+.cell-layout-row .el-form-item {
+  flex: 1;
+  min-width: 0;
 }
 
 .panel-readonly-tip {

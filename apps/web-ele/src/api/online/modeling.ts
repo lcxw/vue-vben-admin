@@ -87,6 +87,8 @@ export function runQuery(params: {
   orderDir?: string;
   pageNum?: number;
   pageSize?: number;
+  /** 需要后端聚合的列：key 为列 field，value 为 sum/avg/count/max/min */
+  stats?: Record<string, string>;
 }): Promise<RunQueryVO> {
   return requestClient.post<RunQueryVO>('/online/run/query', params);
 }

@@ -21,8 +21,10 @@ import {
 import RunWidget from '../../form/designer/RunWidget.vue';
 import { styleToObject } from '../../form/designer/script';
 import {
+  formatDataTableWidth,
   isContainerKind,
   resolveDataTableColumns,
+  resolveTableContainerLayout,
 } from '../../form/designer/types';
 
 /** 由运行时页面注入的字段取值/解析助手，避免节点内复制业务规则。 */
@@ -70,6 +72,45 @@ const container = computed(() => isContainerKind(kind.value));
 const children = computed(
   () => props.field.childWidgetList ?? (props.field as any).children ?? [],
 );
+/** 经可见性脚本过滤后的子控件（表格容器网格布局按此清单放置）。 */
+const visibleChildren = computed(() =>
+  children.value.filter((child: FormFieldModel) =>
+    props.helpers.visible(child),
+  ),
+);
+
+const isTableContainer = computed(() => kind.value === 'tableContainer');
+const tableLayout = computed(() =>
+  isTableContainer.value
+    ? resolveTableContainerLayout(visibleChildren.value, props.field.props)
+    : undefined,
+);
+const cellByKey = computed(() => {
+  const map = new Map<
+    string,
+    NonNullable<typeof tableLayout.value>['cells'][number]
+  >();
+  tableLayout.value?.cells.forEach((cell) => map.set(cell.key, cell));
+  return map;
+});
+const tableGridStyle = computed(() => {
+  const layout = tableLayout.value;
+  if (!layout) return {};
+  return {
+    gridTemplateColumns: `repeat(${layout.cols}, minmax(0, 1fr))`,
+    gap: `${layout.gap}px`,
+  };
+});
+
+function cellStyle(child: FormFieldModel) {
+  const cell = cellByKey.value.get(child.key || child.fieldKey || '');
+  if (!cell) return { minWidth: 0 };
+  return {
+    gridRow: `${cell.row} / span ${cell.rowSpan}`,
+    gridColumn: `${cell.col} / span ${cell.colSpan}`,
+    minWidth: 0,
+  };
+}
 
 const value = computed(() => props.helpers.valueOf(props.field));
 const visible = computed(() => props.helpers.visible(props.field));
@@ -116,13 +157,15 @@ const boundRows = computed(() => {
   return props.helpers.subRowsOf(boundSubTable.value.edgeId) || [];
 });
 
-/** 表头/单元格列样式：列宽 px + 对齐方式。 */
+/** 表头/单元格列样式：列宽（px / %）+ 对齐方式。 */
 function columnStyle(col: {
   align?: string;
   width?: number;
+  widthUnit?: '%' | 'px';
 }): Record<string, string> {
   const style: Record<string, string> = {};
-  if (col.width) style.width = `${col.width}px`;
+  const width = formatDataTableWidth(col.width, col.widthUnit);
+  if (width) style.width = width;
   if (col.align) style.textAlign = col.align;
   return style;
 }
@@ -267,11 +310,37 @@ function onChange(v: any, extra?: any) {
       <span class="fr-di-value">{{ helpers.displayLabel(field) || '-' }}</span>
     </div>
 
-    <!-- 基础块 / 卡片 / 表格容器 -->
+    <!-- 表格容器：固定行列网格 + 单元格合并 -->
     <div
-      v-else-if="
-        kind === 'block' || kind === 'card' || kind === 'tableContainer'
-      "
+      v-else-if="kind === 'tableContainer'"
+      class="rt-container rt-tableContainer"
+    >
+      <div v-if="field.label" class="rt-container__head">{{ field.label }}</div>
+      <div class="rt-table-grid" :style="tableGridStyle">
+        <div
+          v-for="child in visibleChildren"
+          :key="child.key || child.fieldKey"
+          class="rt-table-cell"
+          :style="cellStyle(child)"
+        >
+          <FormRuntimeNode
+            :field="child"
+            :helpers="helpers"
+            :mode="mode"
+            @change="(f, v, extra) => emit('change', f, v, extra)"
+            @clear-ref="(f, rs) => emit('clearRef', f, rs)"
+            @click="(f) => emit('click', f)"
+            @open-pick="(f, rs) => emit('openPick', f, rs)"
+            @blur="(f) => emit('blur', f)"
+            @focus="(f) => emit('focus', f)"
+          />
+        </div>
+      </div>
+    </div>
+
+    <!-- 基础块 / 卡片 -->
+    <div
+      v-else-if="kind === 'block' || kind === 'card'"
       class="rt-container"
       :class="`rt-${kind}`"
     >
@@ -383,6 +452,21 @@ function onChange(v: any, extra?: any) {
   grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
   gap: 12px;
   padding: 0 12px 12px;
+}
+
+.rt-tableContainer {
+  padding: 12px;
+  border: 1px dashed #a0cfff;
+  border-radius: 6px;
+}
+
+.rt-table-grid {
+  display: grid;
+  gap: 8px;
+}
+
+.rt-table-cell {
+  min-width: 0;
 }
 
 .rt-tabs .rt-container__head {

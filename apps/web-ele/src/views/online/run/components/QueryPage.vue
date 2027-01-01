@@ -73,6 +73,8 @@ const total = ref(0);
 const pageNum = ref(1);
 const pageSize = ref(20);
 const loading = ref(false);
+/** 后端返回的全量聚合值：key=列 field，value=聚合结果；每次查询重置，失败清空 */
+const statValues = ref<Record<string, any>>({});
 const advancedOpen = ref(false);
 const treeKeyword = ref('');
 const activeTreeValue = ref<any>('__ALL__');
@@ -267,6 +269,16 @@ function buildFilters(): {
   return { filterTypes, filters: clean };
 }
 
+/** 收集可见列中配置了统计方式的列，组装发往后端的聚合请求（无则不传）。 */
+function buildStatsPayload(): Record<string, string> | undefined {
+  const stats: Record<string, string> = {};
+  visibleColumns.value.forEach((col) => {
+    const type = col.statType;
+    if (col.field && type && STAT_TYPES.has(type)) stats[col.field] = type;
+  });
+  return Object.keys(stats).length > 0 ? stats : undefined;
+}
+
 async function doQuery(resetPage = true) {
   if (resetPage) pageNum.value = 1;
   fireEvent(designDoc.value.formEventList, 'beforeQuery', scope());
@@ -281,14 +293,19 @@ async function doQuery(resetPage = true) {
       pageSize: pageSize.value,
       orderBy: orderBy.value || designDoc.value.table.orderColumn,
       orderDir: orderAsc.value ? 'asc' : 'desc',
+      stats: buildStatsPayload(),
     });
     rows.value = (res.rows ?? []) as Array<Record<string, any>>;
     total.value = res.total ?? 0;
+    statValues.value = res.stats ?? {};
     selectedRows.value = [];
     await nextTick();
     gridApi.grid?.clearCheckboxRow?.();
     // vxe 的 treeConfig.expandAll 在异步数据回填后不总是生效，数据落表后显式展开一次
-    if (designDoc.value.table.tree && designDoc.value.table.treeExpandAll !== false) {
+    if (
+      designDoc.value.table.tree &&
+      designDoc.value.table.treeExpandAll !== false
+    ) {
       (gridApi.grid as any)?.setAllTreeExpand?.(true);
     }
     fireEvent(
@@ -297,6 +314,7 @@ async function doQuery(resetPage = true) {
       scope({ rows: rows.value, total: total.value }),
     );
   } catch (error) {
+    statValues.value = {};
     ElMessage.error(`查询失败：${(error as Error).message || error}`);
   } finally {
     loading.value = false;
@@ -406,7 +424,7 @@ function onCellClick(row: Record<string, any>, col: TableColumnDesign) {
 
 const STAT_TYPES = new Set(['avg', 'count', 'max', 'min', 'sum']);
 
-function toNumber(value: any): number | null {
+function toNumber(value: any): null | number {
   if (value === null || value === undefined || value === '') return null;
   const n = Number(value);
   return Number.isFinite(n) ? n : null;
@@ -454,7 +472,16 @@ const hasFooterStat = computed(() =>
   visibleColumns.value.some((c) => STAT_TYPES.has(c.statType || '')),
 );
 
-/** vxe 表尾：按列 statType 聚合当前页数据，未配置统计的列留空。 */
+/** 后端全量聚合值格式化：null 显示 '-'；count 取整；其余整数直出、非整数保留 2 位。 */
+function formatStatBackend(col: TableColumnDesign, raw: any): string {
+  if (raw === null || raw === undefined) return '-';
+  const n = toNumber(raw);
+  if (n === null) return '-';
+  if (col.statType === 'count') return String(Math.round(n));
+  return formatStat(n);
+}
+
+/** vxe 表尾：优先展示后端全量聚合值，缺省时回退当前页统计；未配置统计的列留空。 */
 function footerMethod({
   columns,
   data,
@@ -465,7 +492,10 @@ function footerMethod({
   const source = data?.length ? data : rows.value;
   const row = columns.map((vc) => {
     const col = visibleColumns.value.find((c) => c.field === vc.field);
-    return col ? statColumnValue(col, source) : '';
+    if (!col) return '';
+    const backendStat = statValues.value[col.field];
+    if (backendStat !== undefined) return formatStatBackend(col, backendStat);
+    return statColumnValue(col, source);
   });
   return [row];
 }

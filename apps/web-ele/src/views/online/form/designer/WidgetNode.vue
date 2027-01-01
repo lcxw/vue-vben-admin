@@ -11,7 +11,11 @@ import { ElButton, ElFormItem, ElImage, ElTabPane, ElTabs } from 'element-plus';
 
 import RunWidget from './RunWidget.vue';
 import { styleToObject } from './script';
-import { isContainerKind, isNonFieldKind } from './types';
+import {
+  isContainerKind,
+  isNonFieldKind,
+  resolveTableContainerLayout,
+} from './types';
 
 const props = defineProps<{
   detailMode?: boolean;
@@ -123,6 +127,42 @@ const dataTableCols = computed<string[]>(() => {
   }
   return [];
 });
+
+/** 表格容器网格布局（仅设计态预览，与运行时同一套解析规则）。 */
+const tableLayout = computed(() =>
+  kind.value === 'tableContainer'
+    ? resolveTableContainerLayout(
+        widget.value.children ?? [],
+        widget.value.props,
+      )
+    : undefined,
+);
+const cellByKey = computed(() => {
+  const map = new Map<
+    string,
+    NonNullable<typeof tableLayout.value>['cells'][number]
+  >();
+  tableLayout.value?.cells.forEach((cell) => map.set(cell.key, cell));
+  return map;
+});
+const nodeGridStyle = computed(() => {
+  const layout = tableLayout.value;
+  if (!layout) return {};
+  return {
+    gridTemplateColumns: `repeat(${layout.cols}, minmax(0, 1fr))`,
+    gap: `${layout.gap}px`,
+  };
+});
+
+function cellStyle(child: DesignWidget) {
+  const cell = cellByKey.value.get(child.key);
+  if (!cell) return { minWidth: 0 };
+  return {
+    gridRow: `${cell.row} / span ${cell.rowSpan}`,
+    gridColumn: `${cell.col} / span ${cell.colSpan}`,
+    minWidth: 0,
+  };
+}
 </script>
 
 <template>
@@ -210,9 +250,57 @@ const dataTableCols = computed<string[]>(() => {
     </div>
   </div>
 
-  <!-- 基础块 / 卡片 / 表格容器 -->
+  <!-- 表格容器：固定行列网格 + 单元格合并（设计态预览） -->
   <div
-    v-else-if="kind === 'block' || kind === 'card' || kind === 'tableContainer'"
+    v-else-if="kind === 'tableContainer'"
+    class="node-container node-tableContainer"
+    :class="{ 'is-selected': selected }"
+    :style="{ gridColumn: `span ${spanOf(widget)}` }"
+    @click.stop="onSelect"
+  >
+    <div class="container-head">
+      <span class="container-title">{{ widget.label }}</span>
+      <div class="cell-actions">
+        <button title="复制" @click.stop="onDuplicate">⧉</button>
+        <button title="删除" @click.stop="onRemove">×</button>
+      </div>
+    </div>
+    <div
+      class="node-table-grid"
+      :style="nodeGridStyle"
+      @dragover="onZoneDragOver"
+      @drop="onZoneDrop"
+    >
+      <div
+        v-for="child in widget.children"
+        :key="child.key"
+        class="node-table-cell"
+        :style="cellStyle(child)"
+      >
+        <WidgetNode
+          :detail-mode="detailMode"
+          :doc="doc"
+          :parent-key="widget.key"
+          :selected-key="selectedKey"
+          :selected-kind="selectedKind"
+          :widget="child"
+          @add-tab="(k) => emit('addTab', k)"
+          @add-widget="(k, p) => emit('addWidget', k, p)"
+          @drop-field="(f, p) => emit('dropField', f, p)"
+          @duplicate-widget="(k) => emit('duplicateWidget', k)"
+          @remove-widget="(k) => emit('removeWidget', k)"
+          @select="(k, key) => emit('select', k, key)"
+        />
+      </div>
+      <div v-if="!widget.children?.length" class="node-empty">
+        拖入字段或组件到本块
+      </div>
+    </div>
+  </div>
+
+  <!-- 基础块 / 卡片 -->
+  <div
+    v-else-if="kind === 'block' || kind === 'card'"
     class="node-container"
     :class="[`node-${kind}`, { 'is-selected': selected }]"
     :style="{ gridColumn: `span ${spanOf(widget)}` }"
@@ -432,6 +520,15 @@ const dataTableCols = computed<string[]>(() => {
   display: grid;
   grid-template-columns: repeat(24, minmax(0, 1fr));
   gap: 12px;
+}
+
+.node-table-grid {
+  display: grid;
+  gap: 12px;
+}
+
+.node-table-cell {
+  min-width: 0;
 }
 
 .node-empty {

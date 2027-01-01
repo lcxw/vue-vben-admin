@@ -507,6 +507,8 @@ export interface RunQueryVO {
   pageNum: number;
   pageSize: number;
   pkColumn?: string;
+  /** 全量过滤后聚合值：key 为列 field，value 为后端计算结果；未命中可能为空对象 */
+  stats?: Record<string, any>;
 }
 
 /** 数据源表 / 列信息 */

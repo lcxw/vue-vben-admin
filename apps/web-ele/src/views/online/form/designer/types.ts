@@ -71,8 +71,10 @@ export interface DataTableColumnConfig {
   fieldKey: string;
   /** 覆盖子表列标题 */
   label?: string;
-  /** 列宽 px；空/0 表示不指定 */
+  /** 列宽；空/0 表示不指定 */
   width?: number;
+  /** 列宽单位：px（缺省）/ %；旧数据无此字段视为 px */
+  widthUnit?: '%' | 'px';
   align?: '' | 'center' | 'left' | 'right';
   /** false 时运行期隐藏该列；缺省视为可见 */
   visible?: boolean;
@@ -83,7 +85,23 @@ export interface DataTableResolvedColumn {
   fieldKey: string;
   label: string;
   width?: number;
+  widthUnit: '%' | 'px';
   align: '' | 'center' | 'left' | 'right';
+}
+
+/** 列宽单位归一：仅 px / % 两种，缺省视为 px。 */
+function normalizeWidthUnit(unit: unknown): '%' | 'px' {
+  return unit === '%' ? '%' : 'px';
+}
+
+/** 把列宽数值与单位格式化为 CSS 宽度（如 `120px` / `50%`）；无有效宽度返回 undefined。 */
+export function formatDataTableWidth(
+  width?: number,
+  unit?: '%' | 'px',
+): string | undefined {
+  if (typeof width !== 'number' || !Number.isFinite(width) || width <= 0)
+    return undefined;
+  return `${width}${normalizeWidthUnit(unit)}`;
 }
 
 /**
@@ -113,13 +131,13 @@ export function resolveDataTableColumns(
       if (!col || seen.has(fieldKey)) continue;
       seen.add(fieldKey);
       if (cfg.visible === false) continue;
+      const width =
+        typeof cfg.width === 'number' && cfg.width > 0 ? cfg.width : undefined;
       resolved.push({
         fieldKey,
         label: cfg.label || col.label || fieldKey,
-        width:
-          typeof cfg.width === 'number' && cfg.width > 0
-            ? cfg.width
-            : undefined,
+        width,
+        widthUnit: width ? normalizeWidthUnit(cfg.widthUnit) : 'px',
         align: cfg.align || '',
       });
     }
@@ -131,6 +149,7 @@ export function resolveDataTableColumns(
       resolved.push({
         fieldKey,
         label: col.label || '',
+        widthUnit: 'px',
         align: '',
       });
     }
@@ -145,6 +164,7 @@ export function resolveDataTableColumns(
     return base.map((c) => ({
       fieldKey: c.fieldKey || c.key || '',
       label: c.label || '',
+      widthUnit: 'px',
       align: '',
     }));
   }
@@ -152,8 +172,170 @@ export function resolveDataTableColumns(
   return all.map((c) => ({
     fieldKey: c.fieldKey || c.key || '',
     label: c.label || '',
+    widthUnit: 'px',
     align: '',
   }));
+}
+
+/** 表格容器（tableContainer）网格配置，挂在 widget.props。 */
+export interface TableContainerProps {
+  /** 行数，1-12，缺省 2 */
+  tableRows?: number;
+  /** 列数，1-8，缺省 2 */
+  tableCols?: number;
+  /** 单元格间距 px，0-32，缺省 8 */
+  cellGap?: number;
+}
+
+/** 单个子项在表格容器中的单元格定位（1 起始）。 */
+export interface TableCellPlacement {
+  row: number;
+  col: number;
+  rowSpan: number;
+  colSpan: number;
+}
+
+/** 解析后的表格容器布局：cells 顺序与 children 顺序一致。 */
+export interface TableContainerLayout {
+  rows: number;
+  cols: number;
+  gap: number;
+  cells: Array<{
+    key: string;
+    row: number;
+    col: number;
+    rowSpan: number;
+    colSpan: number;
+  }>;
+}
+
+const TABLE_ROW_RANGE: [number, number] = [1, 12];
+const TABLE_COL_RANGE: [number, number] = [1, 8];
+const TABLE_GAP_RANGE: [number, number] = [0, 32];
+
+/** 数值取整并夹紧到 [min, max]；非法值回退 fallback。 */
+function clampInt(
+  value: unknown,
+  min: number,
+  max: number,
+  fallback: number,
+): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+function cellKey(row: number, col: number): string {
+  return `${row}-${col}`;
+}
+
+/**
+ * 解析表格容器网格布局：
+ * - 行数缺省 2（1-12）、列数缺省 2（1-8）、间距缺省 8（0-32），非法值回退默认；
+ * - 子项 `props.cell` 可显式指定 {row,col,rowSpan,colSpan}（1 起始），越界夹紧、span 不超过边界；
+ * - 显式定位与已占用格子冲突时视为无效，回退自动布局；
+ * - 自动布局按行优先扫描第一个可容纳该子项 span 的空闲位置；网格放不下时扩展 rows 直至全部放置。
+ */
+export function resolveTableContainerLayout(
+  children: Array<{
+    key?: string;
+    fieldKey?: string;
+    props?: Record<string, any>;
+  }>,
+  props: Record<string, any> | undefined,
+): TableContainerLayout {
+  const base = props ?? {};
+  let rows = clampInt(base.tableRows, ...TABLE_ROW_RANGE, 2);
+  const cols = clampInt(base.tableCols, ...TABLE_COL_RANGE, 2);
+  const gap = clampInt(base.cellGap, ...TABLE_GAP_RANGE, 8);
+  const occupied = new Set<string>();
+  const cells: TableContainerLayout['cells'] = [];
+
+  const fits = (
+    row: number,
+    col: number,
+    rowSpan: number,
+    colSpan: number,
+    rowLimit: number,
+  ): boolean => {
+    if (row + rowSpan - 1 > rowLimit || col + colSpan - 1 > cols) return false;
+    for (let r = row; r < row + rowSpan; r += 1) {
+      for (let c = col; c < col + colSpan; c += 1) {
+        if (occupied.has(cellKey(r, c))) return false;
+      }
+    }
+    return true;
+  };
+
+  const occupy = (
+    row: number,
+    col: number,
+    rowSpan: number,
+    colSpan: number,
+  ): void => {
+    for (let r = row; r < row + rowSpan; r += 1) {
+      for (let c = col; c < col + colSpan; c += 1) {
+        occupied.add(cellKey(r, c));
+      }
+    }
+  };
+
+  for (const child of children) {
+    const rawCell = child.props?.cell as
+      | Partial<TableCellPlacement>
+      | undefined;
+    const rawRowSpan = Number(rawCell?.rowSpan);
+    const rawColSpan = Number(rawCell?.colSpan);
+    let rowSpan =
+      Number.isFinite(rawRowSpan) && rawRowSpan > 0 ? rawRowSpan : 1;
+    let colSpan =
+      Number.isFinite(rawColSpan) && rawColSpan > 0 ? rawColSpan : 1;
+    let placement: TableCellPlacement | undefined;
+
+    if (rawCell && rawCell.row !== undefined && rawCell.col !== undefined) {
+      const row = clampInt(rawCell.row, 1, rows, 1);
+      const col = clampInt(rawCell.col, 1, cols, 1);
+      rowSpan = Math.max(1, Math.min(rowSpan, rows - row + 1, 12));
+      colSpan = Math.max(1, Math.min(colSpan, cols - col + 1, 8));
+      if (fits(row, col, rowSpan, colSpan, rows)) {
+        placement = { row, col, rowSpan, colSpan };
+      }
+    }
+
+    if (!placement) {
+      // 自动布局：行优先扫描；当前网格放不下则扩展 rows，保证不丢子项。
+      rowSpan = Math.min(Math.max(1, rowSpan), rows);
+      colSpan = Math.min(Math.max(1, colSpan), cols);
+      let row = 1;
+      let col = 1;
+      let found = false;
+      while (!found) {
+        for (let r = 1; r <= rows && !found; r += 1) {
+          for (let c = 1; c <= cols; c += 1) {
+            if (fits(r, c, rowSpan, colSpan, rows)) {
+              row = r;
+              col = c;
+              found = true;
+              break;
+            }
+          }
+        }
+        if (!found) rows += 1;
+      }
+      placement = { row, col, rowSpan, colSpan };
+    }
+
+    occupy(placement.row, placement.col, placement.rowSpan, placement.colSpan);
+    cells.push({
+      key: child.key || child.fieldKey || '',
+      row: placement.row,
+      col: placement.col,
+      rowSpan: placement.rowSpan,
+      colSpan: placement.colSpan,
+    });
+  }
+
+  return { rows, cols, gap, cells };
 }
 
 /** 引用类控件配置（refSelect/refMulti/refTree），挂在 widget.props.refConfig */
@@ -920,6 +1102,11 @@ function applyContainerDefaults(widget: DesignWidget) {
     props.bordered ??= props.bordered !== false;
     props.shadow ??= props.shadow || 'never';
   }
+  if (widget.widgetType === 'tableContainer') {
+    props.tableRows ??= 2;
+    props.tableCols ??= 2;
+    props.cellGap ??= 8;
+  }
   widget.props = props;
   if (!widget.label && widget.widgetType === 'block') widget.label = '基础块';
   if (!widget.label && widget.widgetType === 'card') widget.label = '卡片';
@@ -1125,6 +1312,22 @@ export function findWidgetRecursive(
     if (w.key === key) return w;
     if (w.children?.length) {
       const hit = findWidgetRecursive(w.children, key);
+      if (hit) return hit;
+    }
+  }
+  return undefined;
+}
+
+/** 递归查找节点的直接父节点（根层节点无父级，返回 undefined）。 */
+export function findWidgetParent(
+  list: DesignWidget[],
+  key?: string,
+): DesignWidget | undefined {
+  if (!key) return undefined;
+  for (const w of list) {
+    if (w.children?.length) {
+      if (w.children.some((c) => c.key === key)) return w;
+      const hit = findWidgetParent(w.children, key);
       if (hit) return hit;
     }
   }
