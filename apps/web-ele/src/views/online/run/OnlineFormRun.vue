@@ -416,16 +416,19 @@ async function onOperation(op: FormOperation, row?: Record<string, unknown>) {
       break;
     }
     case 20: {
-      // 表单操作（详情等）：跳目标表单带行主键
-      if (op.formId) {
-        await router.push({
-          name: 'OnlineFormRun',
-          query: {
-            formId: op.formId,
-            pk: row ? String(row.id ?? row._dataId ?? '') : '',
-          },
-        });
+      // 表单操作（详情等）：跳目标表单带行主键；设计器默认按钮未绑定 formId 时按页面 detail 角色表单兜底
+      const detailFormId = await resolveDetailFormId(op.formId);
+      if (!detailFormId) {
+        ElMessage.warning('未配置详情表单，请在设计器中为「详情」操作指定目标表单');
+        break;
       }
+      await router.push({
+        name: 'OnlineFormRun',
+        query: {
+          formId: detailFormId,
+          pk: row ? String(row.id ?? row._dataId ?? '') : '',
+        },
+      });
       break;
     }
     case 10: {
@@ -452,6 +455,16 @@ async function resolveEditFormId(opFormId?: string): Promise<string> {
     ? sessionStorage.getItem(`editForm_${render.value.formId}`)
     : null;
   return cached ?? '';
+}
+
+/** 找详情表单：优先 operation.formId，其次同页面 detail 角色表单（render.forms）。 */
+async function resolveDetailFormId(opFormId?: string): Promise<string> {
+  if (opFormId) return opFormId;
+  const pageForms = (render.value?.forms ?? []) as Array<{
+    formId?: string;
+    pageRole?: string;
+  }>;
+  return pageForms.find((f) => f.pageRole === 'detail')?.formId ?? '';
 }
 
 async function openEdit(
@@ -609,10 +622,12 @@ function clearRef(rs: FormRefSelect) {
 // ---- 编辑表单（主子表：主表区 + 从表 Tabs，借鉴橙单编辑页产品形态） ----
 async function loadForEdit() {
   const pk = route.query.pk as string;
+  console.log('[dbg] loadForEdit', 'pk=', pk, 'formId=', render.value?.formId, 'formType=', render.value?.formType);
   if (pk) {
     detailLoading.value = true;
     try {
       const detail = await runDetail(render.value?.formId ?? '', pk);
+      console.log('[dbg] detail keys', detail && typeof detail === 'object' ? Object.keys(detail).slice(0, 8).join(',') : String(detail));
       editData.value = detail;
       // v6 详情回显：_subTables = {key: rows}，key 为从表表名(1:N) 或桥接表名(M:N)
       const subTableData = (detail._subTables ?? {}) as RunSubTablePayload;
