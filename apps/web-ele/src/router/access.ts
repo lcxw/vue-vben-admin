@@ -28,6 +28,7 @@ const forbiddenComponent = () => import('#/views/_core/fallback/forbidden.vue');
 const onlinePageImports: ComponentRecordType = {
   '/online/form/index.vue': () => import('#/views/online/form/index.vue'),
   '/online/form/design.vue': () => import('#/views/online/form/design.vue'),
+  '/online/model/index.vue': () => import('#/views/online/model/index.vue'),
   '/online/dict/index.vue': () => import('#/views/online/dict/index.vue'),
   '/online/order/index.vue': () => import('#/views/online/order/index.vue'),
   '/online/dblink/index.vue': () => import('#/views/online/dblink/index.vue'),

@@ -31,13 +31,23 @@ const routes: RouteRecordRaw[] = [
         component: () => import('#/views/online/form/design.vue'),
       },
       {
-        meta: { icon: 'lucide:book', title: '在线字典' },
+        meta: { icon: 'lucide:database-zap', title: '数据建模' },
+        name: 'OnlineModel',
+        path: 'model',
+        component: () => import('#/views/online/model/index.vue'),
+      },
+      {
+        meta: { icon: 'lucide:book', hideInMenu: true, title: '在线字典' },
         name: 'OnlineDict',
         path: 'dict',
         component: () => import('#/views/online/dict/index.vue'),
       },
       {
-        meta: { icon: 'lucide:database-zap', title: '数据源管理' },
+        meta: {
+          icon: 'lucide:database-zap',
+          hideInMenu: true,
+          title: '数据源管理',
+        },
         name: 'OnlineDblink',
         path: 'dblink',
         component: () => import('#/views/online/dblink/index.vue'),
