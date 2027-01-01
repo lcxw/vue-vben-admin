@@ -24,6 +24,7 @@ import type {
 } from '#/api/online/formCenter';
 import type {
   FormFieldModel,
+  FormSubTable,
   FormWidgetEvent,
   OnlineDictVO,
 } from '#/api/online/types';
@@ -55,6 +56,7 @@ import {
   deleteFormRelation,
   getFormDetail,
   publishForm,
+  renderForm,
   removeFormTable,
   saveFormFields,
   saveFormRelation,
@@ -77,6 +79,7 @@ import EventPanel from './designer/EventPanel.vue';
 import PropertyPanel from './designer/PropertyPanel.vue';
 import QueryCanvas from './designer/QueryCanvas.vue';
 import StylePanel from './designer/StylePanel.vue';
+import SubTablePanel from './designer/SubTablePanel.vue';
 import {
   buildWidgetJson,
   columnFromField,
@@ -133,6 +136,12 @@ const isQueryView = computed(() =>
   [1, 2].includes(Number(doc.value?.viewType)),
 );
 const isChartView = computed(() => Number(doc.value?.viewType) === 6);
+/** 详情视图（viewType=10）：设计器按只读语义预览与配置 */
+const isDetailView = computed(() => Number(activeView.value?.viewType) === 10);
+
+/** render 推导的子表配置（只读展示；查询页不展示） */
+const subTables = ref<FormSubTable[]>([]);
+const subTablesLoading = ref(false);
 
 const masterTable = computed<FormTable | null>(() => {
   const tables = detail.value?.tables || [];
@@ -465,6 +474,25 @@ function loadMissingDicts() {
   ).catch(() => undefined);
 }
 
+/** 拉取 render 推导的子表配置；失败静默降级为空态，不阻断设计器。 */
+async function loadSubTables() {
+  if (!formId.value || isQueryView.value) {
+    subTables.value = [];
+    return;
+  }
+  subTablesLoading.value = true;
+  try {
+    // 运行期 render 入参以入口视图 id 为准；设计器优先当前视图 id，兜底表单 id。
+    const renderId = activeViewId.value || formId.value;
+    const render = await renderForm(renderId);
+    subTables.value = render?.design?.subTables ?? [];
+  } catch {
+    subTables.value = [];
+  } finally {
+    subTablesLoading.value = false;
+  }
+}
+
 watch(
   doc,
   () => {
@@ -533,6 +561,7 @@ async function activateView(viewId: string, first = false) {
   await nextTick();
   loadingDoc.value = false;
   loadMissingDicts();
+  loadSubTables();
 }
 
 async function onSave() {
@@ -1516,6 +1545,7 @@ onMounted(() => {
 
           <EditCanvas
             v-else-if="doc && !isChartView"
+            :detail-mode="isDetailView"
             :doc="doc"
             :selected-key="selectedKey"
             :selected-kind="selection.kind"
@@ -1594,13 +1624,25 @@ onMounted(() => {
               </div>
             </div>
           </div>
+
+          <SubTablePanel
+            v-if="doc && !isQueryView && !isChartView"
+            :loading="subTablesLoading"
+            :sub-tables="subTables"
+          />
         </div>
 
         <footer class="statusbar">
           <span>{{ selectionTitle }}</span>
           <span class="dot">·</span>
           <span>{{
-            isQueryView ? '查询页' : isChartView ? '统计页' : '表单页'
+            isQueryView
+              ? '查询页'
+              : isChartView
+                ? '统计页'
+                : isDetailView
+                  ? '详情页'
+                  : '表单页'
           }}</span>
           <span class="dot">·</span>
           <span>视图
@@ -1647,6 +1689,7 @@ onMounted(() => {
           <PropertyPanel
             v-if="doc && activeTab === 'property'"
             :columns="fieldColumns"
+            :detail-mode="isDetailView"
             :dicts="dicts"
             :doc="doc"
             :selection="selection"

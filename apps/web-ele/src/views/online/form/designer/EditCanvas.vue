@@ -7,6 +7,7 @@ import { styleToObject } from './script';
 import WidgetNode from './WidgetNode.vue';
 
 const props = defineProps<{
+  detailMode?: boolean;
   doc: FormDesignDoc;
   selectedKey?: string;
   selectedKind?: string;
@@ -33,14 +34,21 @@ function onTopDrop(event: DragEvent) {
 </script>
 
 <template>
-  <div class="edit-canvas" @click="emit('select', 'form')">
+  <div
+    class="edit-canvas"
+    :class="{ 'is-detail': detailMode }"
+    @click="emit('select', 'form')"
+  >
     <div class="canvas-page">
       <div class="edit-head">
         <div>
-          <span class="form-title">{{ doc.formKey || '编辑表单' }}</span>
+          <span class="form-title">{{
+            doc.formKey || (detailMode ? '详情表单' : '编辑表单')
+          }}</span>
+          <span v-if="detailMode" class="detail-badge">详情页 · 只读预览</span>
           <span class="form-meta">栅格 24 · 标签宽度 {{ doc.labelWidth }}px</span>
         </div>
-        <div class="edit-actions">
+        <div v-if="!detailMode" class="edit-actions">
           <ElButton size="small" type="primary">保存</ElButton>
           <ElButton size="small">取消</ElButton>
         </div>
@@ -61,6 +69,7 @@ function onTopDrop(event: DragEvent) {
             <WidgetNode
               v-for="widget in doc.widgetList"
               :key="widget.key"
+              :detail-mode="detailMode"
               :doc="doc"
               :selected-key="selectedKey"
               :selected-kind="selectedKind"
@@ -74,8 +83,16 @@ function onTopDrop(event: DragEvent) {
             />
           </div>
         </ElForm>
-        <div class="edit-empty" @click="emit('addWidget', 'input')">
-          拖入字段或点击添加表单控件
+        <div
+          class="edit-empty"
+          :class="{ 'is-disabled': detailMode }"
+          @click="!detailMode && emit('addWidget', 'input')"
+        >
+          {{
+            detailMode
+              ? '详情页为只读预览；字段可在右侧属性面板配置，不可在画布新增控件'
+              : '拖入字段或点击添加表单控件'
+          }}
         </div>
       </div>
     </div>
@@ -141,5 +158,29 @@ function onTopDrop(event: DragEvent) {
 .edit-empty:hover {
   color: #409eff;
   border-color: #a0cfff;
+}
+
+.edit-empty.is-disabled {
+  cursor: default;
+  color: #909399;
+}
+
+.edit-empty.is-disabled:hover {
+  color: #909399;
+  border-color: #e4e7ed;
+}
+
+.edit-canvas.is-detail .canvas-page {
+  background: #fafafa;
+}
+
+.detail-badge {
+  margin-left: 8px;
+  padding: 1px 8px;
+  font-size: 11px;
+  color: #e6a23c;
+  background: #fdf6ec;
+  border: 1px solid #f5dab1;
+  border-radius: 3px;
 }
 </style>

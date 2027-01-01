@@ -40,10 +40,14 @@ import {
 
 const props = defineProps<{
   columns: FormFieldModel[];
+  detailMode?: boolean;
   dicts: OnlineDictVO[];
   doc: FormDesignDoc;
   selection: { key?: string; kind: string };
 }>();
+
+/** 详情视图：编辑态属性置灰，结构/绑定仍可配置 */
+const readonly = computed(() => Boolean(props.detailMode));
 
 /** 表格操作按钮：类型与橙单 operation.type 对齐。 */
 const OPERATION_TYPES = [
@@ -295,6 +299,9 @@ function removeTableOp(index: number) {
         <span class="panel-type">容器组件</span>
         <span class="panel-title">{{ widget.label }}</span>
       </div>
+      <div v-if="readonly" class="panel-readonly-tip">
+        详情页为只读预览：容器布局与展示属性可配置
+      </div>
       <ElForm label-position="top" size="small" class="prop-form">
         <ElFormItem label="显示名称">
           <ElInput v-model="widget.label" />
@@ -360,8 +367,11 @@ function removeTableOp(index: number) {
     <!-- 查询条件 -->
     <template v-else-if="widget">
       <div class="panel-head">
-        <span class="panel-type">查询条件</span>
+        <span class="panel-type">{{ readonly ? '详情字段' : '查询条件' }}</span>
         <span class="panel-title">{{ widget.label || widget.field }}</span>
+      </div>
+      <div v-if="readonly" class="panel-readonly-tip">
+        详情页为只读预览：占位、必填、默认值等编辑行为属性已置灰，字段绑定与展示仍可配置
       </div>
 
       <ElCollapse :model-value="['basic', 'query', 'data']">
@@ -401,12 +411,17 @@ function removeTableOp(index: number) {
             <ElFormItem label="占位提示">
               <ElInput
                 v-model="widget.placeholder"
+                :disabled="readonly"
                 placeholder="请输入/请选择"
               />
             </ElFormItem>
             <div class="switch-row">
               <span>必填标记</span>
-              <ElSwitch v-model="widget.required" size="small" />
+              <ElSwitch
+                v-model="widget.required"
+                :disabled="readonly"
+                size="small"
+              />
             </div>
             <div class="switch-row">
               <span>默认展示</span>
@@ -414,7 +429,11 @@ function removeTableOp(index: number) {
             </div>
             <div class="switch-row">
               <span>折叠到「更多条件」</span>
-              <ElSwitch v-model="widget.advanced" size="small" />
+              <ElSwitch
+                v-model="widget.advanced"
+                :disabled="readonly"
+                size="small"
+              />
             </div>
             <ElFormItem v-if="autoFillText" label="自动填充">
               <div class="field-tip">
@@ -466,6 +485,7 @@ function removeTableOp(index: number) {
             <ElFormItem label="默认值">
               <ElInput
                 v-model="widget.defaultValue"
+                :disabled="readonly"
                 placeholder="运行期初始值"
               />
             </ElFormItem>
@@ -1124,6 +1144,16 @@ function removeTableOp(index: number) {
   margin-top: 2px;
   font-size: 11px;
   color: #909399;
+}
+
+.panel-readonly-tip {
+  margin: 6px 0 2px;
+  padding: 6px 8px;
+  font-size: 11px;
+  color: #e6a23c;
+  background: #fdf6ec;
+  border-radius: 4px;
+  line-height: 16px;
 }
 
 .filter-option {

@@ -10,6 +10,7 @@ import { styleToObject } from './script';
 import { isContainerKind } from './types';
 
 const props = defineProps<{
+  detailMode?: boolean;
   doc: FormDesignDoc;
   parentKey?: string;
   selectedKey?: string;
@@ -114,7 +115,11 @@ const titlePanels = computed(() => widget.value.children ?? []);
           : undefined
       "
     >
+      <div v-if="detailMode" class="readonly-value">
+        {{ widget.defaultValue || '—' }}
+      </div>
       <RunWidget
+        v-else
         :model-value="widget.defaultValue"
         :options="optionsOf(widget)"
         :widget="widget"
@@ -147,6 +152,7 @@ const titlePanels = computed(() => widget.value.children ?? []);
       <WidgetNode
         v-for="child in widget.children"
         :key="child.key"
+        :detail-mode="detailMode"
         :doc="doc"
         :parent-key="widget.key"
         :selected-key="selectedKey"
@@ -202,6 +208,7 @@ const titlePanels = computed(() => widget.value.children ?? []);
           <WidgetNode
             v-for="child in panel.children"
             :key="child.key"
+            :detail-mode="detailMode"
             :doc="doc"
             :parent-key="panel.key"
             :selected-key="selectedKey"
@@ -247,6 +254,7 @@ const titlePanels = computed(() => widget.value.children ?? []);
       <WidgetNode
         v-for="child in widget.children"
         :key="child.key"
+        :detail-mode="detailMode"
         :doc="doc"
         :parent-key="widget.key"
         :selected-key="selectedKey"
@@ -416,5 +424,17 @@ const titlePanels = computed(() => widget.value.children ?? []);
 
 .cell-span {
   color: #909399;
+}
+
+.readonly-value {
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 10px;
+  font-size: 13px;
+  color: #606266;
+  background: #f5f7fa;
+  border: 1px solid #e4e7ed;
+  border-radius: 4px;
+  line-height: 20px;
 }
 </style>
