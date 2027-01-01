@@ -17,7 +17,7 @@ import type {
   OnlineDictVO,
 } from '#/api/online/types';
 
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 
 import {
   ElCollapse,
@@ -192,9 +192,11 @@ interface DataTableColDraft {
   widthUnit: '%' | 'px';
   align: '' | 'center' | 'left' | 'right';
   visible: boolean;
+  editable: boolean;
+  custom: boolean;
 }
 
-/** 业务表格列草稿：按完整列清单的最终顺序回显（含隐藏列），不直接回写。 */
+/** 业务表格列草稿：按完整列清单的最终顺序回显（含隐藏列/自定义列），不直接回写。 */
 const colDrafts = computed<DataTableColDraft[]>(() => {
   const all = boundSubTable.value?.columns ?? [];
   const cfgs = Array.isArray(widget.value?.props?.columns)
@@ -204,19 +206,23 @@ const colDrafts = computed<DataTableColDraft[]>(() => {
     all.map((col) => [String(col.fieldKey || col.key || ''), col]),
   );
   const byField = new Map(cfgs.map((c) => [c.fieldKey, c]));
+  const complete = widget.value?.props?.columnsComplete === true;
   const order: string[] = [];
   const seen = new Set<string>();
   for (const cfg of cfgs) {
-    if (cfg?.fieldKey && byKey.has(cfg.fieldKey) && !seen.has(cfg.fieldKey)) {
-      seen.add(cfg.fieldKey);
-      order.push(cfg.fieldKey);
-    }
+    if (!cfg?.fieldKey || seen.has(cfg.fieldKey)) continue;
+    const col = byKey.get(cfg.fieldKey);
+    if (!col && !cfg.custom) continue;
+    seen.add(cfg.fieldKey);
+    order.push(cfg.fieldKey);
   }
-  for (const col of all) {
-    const fieldKey = String(col.fieldKey || col.key || '');
-    if (!seen.has(fieldKey)) {
-      seen.add(fieldKey);
-      order.push(fieldKey);
+  if (!complete) {
+    for (const col of all) {
+      const fieldKey = String(col.fieldKey || col.key || '');
+      if (!seen.has(fieldKey)) {
+        seen.add(fieldKey);
+        order.push(fieldKey);
+      }
     }
   }
   return order.map((fieldKey) => {
@@ -224,20 +230,22 @@ const colDrafts = computed<DataTableColDraft[]>(() => {
     const cfg = byField.get(fieldKey);
     return {
       fieldKey,
-      sourceLabel: col?.label || fieldKey,
-      label: cfg?.label ?? (col?.label || ''),
+      sourceLabel: cfg?.custom ? '自定义列' : col?.label || fieldKey,
+      label: cfg?.label ?? col?.label ?? fieldKey,
       width:
         typeof cfg?.width === 'number' && cfg.width > 0 ? cfg.width : undefined,
       widthUnit: cfg?.widthUnit === '%' ? '%' : 'px',
       align: cfg?.align || '',
       visible: cfg ? cfg.visible !== false : true,
+      editable: Boolean(cfg?.editable),
+      custom: Boolean(cfg?.custom),
     };
   });
 });
 
 /**
- * 确保 `props.columns` 为当前绑定子表的完整列清单：
- * 保留当前子表有效列的已有配置及其顺序，丢弃旧子表遗留项，按子表顺序补齐缺失列（默认可见）。
+ * 确保 `props.columns` 为当前列清单：保留子表有效列与自定义列的已有配置及其顺序，
+ * 丢弃旧子表遗留项；未接管列清单时按子表顺序补齐缺失列（默认可见），并标记 columnsComplete。
  */
 function ensureFullColumns(): DataTableColumnConfig[] {
   const w = widget.value;
@@ -249,26 +257,27 @@ function ensureFullColumns(): DataTableColumnConfig[] {
   const existing = Array.isArray(w.props.columns)
     ? (w.props.columns as DataTableColumnConfig[])
     : [];
+  const complete = w.props?.columnsComplete === true;
   const next: DataTableColumnConfig[] = [];
   const seen = new Set<string>();
   for (const cfg of existing) {
-    if (
-      cfg?.fieldKey &&
-      validKeys.has(cfg.fieldKey) &&
-      !seen.has(cfg.fieldKey)
-    ) {
-      seen.add(cfg.fieldKey);
-      next.push(cfg);
-    }
+    if (!cfg?.fieldKey || seen.has(cfg.fieldKey)) continue;
+    if (!validKeys.has(cfg.fieldKey) && !cfg.custom) continue;
+    seen.add(cfg.fieldKey);
+    next.push(cfg);
   }
-  for (const col of all) {
-    const fieldKey = String(col.fieldKey || col.key || '');
-    if (!seen.has(fieldKey)) {
-      seen.add(fieldKey);
-      next.push({ fieldKey, visible: true });
+  // columnsComplete 表示用户已接管列清单：不再自动补回被删除的子表列。
+  if (!complete) {
+    for (const col of all) {
+      const fieldKey = String(col.fieldKey || col.key || '');
+      if (!seen.has(fieldKey)) {
+        seen.add(fieldKey);
+        next.push({ fieldKey, visible: true });
+      }
     }
   }
   w.props.columns = next;
+  w.props.columnsComplete = true;
   return next;
 }
 
@@ -302,7 +311,114 @@ function resetDataTableColumns() {
   const w = widget.value;
   if (!w) return;
   delete w.props.columns;
+  delete w.props.columnsComplete;
   w.props.columnKeys = [];
+}
+
+/** 从列配置中删除指定列（允许删到空数组）。 */
+function removeColumn(fieldKey: string) {
+  const list = ensureFullColumns();
+  const filtered = list.filter((c) => c.fieldKey !== fieldKey);
+  const w = widget.value;
+  if (!w) return;
+  w.props.columns = filtered;
+  w.props.columnsComplete = true;
+}
+
+/** 待添加的子表列（当前草稿中尚未出现的项）。 */
+const addableSubColumns = computed(() => {
+  const all = boundSubTable.value?.columns ?? [];
+  const existing = new Set(colDrafts.value.map((d) => d.fieldKey));
+  return all.filter(
+    (col) => !existing.has(String(col.fieldKey || col.key || '')),
+  );
+});
+
+/** 列添加草稿（非持久化）：选择子表列 / 自定义列 key 与标题。 */
+const columnAddKey = ref('');
+const columnCustomKey = ref('');
+const columnCustomLabel = ref('');
+
+/** 添加一个子表列到列配置末尾。 */
+function addSubColumn(fieldKey: string) {
+  if (!fieldKey) return;
+  const list = ensureFullColumns();
+  if (list.some((c) => c.fieldKey === fieldKey)) return;
+  list.push({ fieldKey, visible: true });
+  columnAddKey.value = '';
+}
+
+/** 添加一个自定义列（字段 key 不要求存在于绑定子表列中）。 */
+function addCustomColumn() {
+  const key = columnCustomKey.value.trim();
+  let label = columnCustomLabel.value.trim();
+  if (!key) return;
+  if (!label) label = key;
+  const duplicated = colDrafts.value.some(
+    (d) => d.fieldKey === key || d.label === label,
+  );
+  if (duplicated) return;
+  const list = ensureFullColumns();
+  list.push({
+    fieldKey: key,
+    label,
+    visible: true,
+    custom: true,
+    editable: false,
+  });
+  columnCustomKey.value = '';
+  columnCustomLabel.value = '';
+}
+
+/** 列拖拽排序状态。 */
+const colDragIndex = ref<null | number>(null);
+const colDragOverIndex = ref<null | number>(null);
+
+function resetColDrag() {
+  colDragIndex.value = null;
+  colDragOverIndex.value = null;
+}
+
+function onColDragStart(index: number, e: DragEvent) {
+  colDragIndex.value = index;
+  e.dataTransfer?.setData('text/plain', String(index));
+  if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+}
+
+function onColDragOver(index: number, e: DragEvent) {
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+  colDragOverIndex.value = index;
+}
+
+function onColDragLeave(index: number) {
+  if (colDragOverIndex.value === index) colDragOverIndex.value = null;
+}
+
+function onColDrop(index: number, e: DragEvent) {
+  e.preventDefault();
+  const from =
+    colDragIndex.value ??
+    Number(e.dataTransfer?.getData('text/plain') ?? Number.NaN);
+  if (Number.isNaN(from) || from === index || from < 0) {
+    resetColDrag();
+    return;
+  }
+  const list = ensureFullColumns();
+  if (from >= list.length) {
+    resetColDrag();
+    return;
+  }
+  const [item] = list.splice(from, 1);
+  if (item) {
+    const target = Math.max(0, Math.min(index, list.length));
+    list.splice(target, 0, item);
+  }
+  resetColDrag();
+}
+
+function onColDragEnd() {
+  resetColDrag();
 }
 
 /** 列宽单位上限：px 最大 600，% 最大 100。 */
@@ -791,115 +907,189 @@ function removeTableOp(index: number) {
                 配置了下方「列配置」后以列配置为准；此处仅作兼容快速勾选。
               </div>
             </ElFormItem>
+          </template>
 
-            <div class="dt-col-head">
-              <span>列配置</span>
-              <button
-                type="button"
-                class="mini-btn"
-                @click="resetDataTableColumns"
-              >
-                恢复默认
-              </button>
-            </div>
-            <div
-              v-for="(draft, index) in colDrafts"
-              :key="draft.fieldKey"
-              class="dt-col-row"
+          <div class="dt-col-head">
+            <span>列配置</span>
+            <button
+              type="button"
+              class="mini-btn"
+              @click="resetDataTableColumns"
             >
-              <div class="dt-col-row__title">
-                <span class="dt-col-reorder">
-                  <button
-                    type="button"
-                    class="op-icon"
-                    :disabled="index === 0"
-                    title="上移"
-                    aria-label="上移"
-                    @click="moveColumn(index, -1)"
-                  >
-                    ↑
-                  </button>
-                  <button
-                    type="button"
-                    class="op-icon"
-                    :disabled="index === colDrafts.length - 1"
-                    title="下移"
-                    aria-label="下移"
-                    @click="moveColumn(index, 1)"
-                  >
-                    ↓
-                  </button>
-                </span>
+              恢复默认
+            </button>
+          </div>
+          <div
+            v-for="(draft, index) in colDrafts"
+            :key="draft.fieldKey"
+            class="dt-col-row"
+            :class="{
+              'is-dragging': colDragIndex === index,
+              'is-drag-over':
+                colDragOverIndex === index && colDragIndex !== index,
+            }"
+            @dragover="onColDragOver(index, $event)"
+            @dragleave="onColDragLeave(index)"
+            @drop="onColDrop(index, $event)"
+          >
+            <div class="dt-col-row__title">
+              <span
+                class="dt-col-drag-handle"
+                title="拖拽排序"
+                aria-label="拖拽排序"
+                draggable="true"
+                @dragstart="onColDragStart(index, $event)"
+                @dragend="onColDragEnd"
+              >
+                ⋮⋮
+              </span>
+              <span class="dt-col-reorder">
+                <button
+                  type="button"
+                  class="op-icon"
+                  :disabled="index === 0"
+                  title="上移"
+                  aria-label="上移"
+                  @click="moveColumn(index, -1)"
+                >
+                  ↑
+                </button>
+                <button
+                  type="button"
+                  class="op-icon"
+                  :disabled="index === colDrafts.length - 1"
+                  title="下移"
+                  aria-label="下移"
+                  @click="moveColumn(index, 1)"
+                >
+                  ↓
+                </button>
+              </span>
+              <ElSwitch
+                :model-value="draft.visible"
+                size="small"
+                @change="
+                  (v: string | number | boolean) =>
+                    patchColumn(draft.fieldKey, { visible: Boolean(v) })
+                "
+              />
+              <span>{{ draft.sourceLabel }}</span>
+              <span v-if="draft.custom" class="dt-col-custom-tag">自定义</span>
+              <span class="dt-col-edit">
                 <ElSwitch
-                  :model-value="draft.visible"
+                  :model-value="draft.editable"
                   size="small"
                   @change="
                     (v: string | number | boolean) =>
-                      patchColumn(draft.fieldKey, { visible: Boolean(v) })
+                      patchColumn(draft.fieldKey, { editable: Boolean(v) })
                   "
                 />
-                <span>{{ draft.sourceLabel }}</span>
-              </div>
-              <div class="dt-col-row__fields">
-                <ElInput
-                  :model-value="draft.label"
-                  placeholder="列标题"
-                  @update:model-value="
-                    (v: string) => patchColumn(draft.fieldKey, { label: v })
-                  "
-                />
-                <ElInputNumber
-                  :model-value="draft.width"
-                  :min="0"
-                  :max="draft.widthUnit === '%' ? 100 : 600"
-                  controls-position="right"
-                  placeholder="宽"
-                  class="dt-col-width"
-                  @update:model-value="
-                    (v: number | undefined) =>
-                      patchColumn(draft.fieldKey, {
-                        width:
-                          v === undefined || v === null ? undefined : Number(v),
-                      })
-                  "
-                />
-                <ElSelect
-                  :model-value="draft.widthUnit"
-                  class="dt-col-unit"
-                  @update:model-value="
-                    (v: string | number | boolean) =>
-                      patchColumnUnit(
-                        draft.fieldKey,
-                        v === '%' ? '%' : 'px',
-                        draft.width,
-                      )
-                  "
-                >
-                  <ElOption label="px" value="px" />
-                  <ElOption label="%" value="%" />
-                </ElSelect>
-                <ElSelect
-                  :model-value="draft.align"
-                  @update:model-value="
-                    (v: string | number | boolean) =>
-                      patchColumn(draft.fieldKey, {
-                        align: String(v || '') as any,
-                      })
-                  "
-                >
-                  <ElOption label="默认" value="" />
-                  <ElOption label="左" value="left" />
-                  <ElOption label="中" value="center" />
-                  <ElOption label="右" value="right" />
-                </ElSelect>
-              </div>
+                可编辑
+              </span>
+              <button
+                type="button"
+                class="op-icon danger"
+                title="删除列"
+                aria-label="删除列"
+                @click.stop="removeColumn(draft.fieldKey)"
+              >
+                ×
+              </button>
             </div>
-            <div v-if="!colDrafts.length" class="field-tip">
-              子表暂未配置列。
+            <div class="dt-col-row__fields">
+              <ElInput
+                :model-value="draft.label"
+                placeholder="列标题"
+                @update:model-value="
+                  (v: string) => patchColumn(draft.fieldKey, { label: v })
+                "
+              />
+              <ElInputNumber
+                :model-value="draft.width"
+                :min="0"
+                :max="draft.widthUnit === '%' ? 100 : 600"
+                controls-position="right"
+                placeholder="宽"
+                class="dt-col-width"
+                @update:model-value="
+                  (v: number | undefined) =>
+                    patchColumn(draft.fieldKey, {
+                      width:
+                        v === undefined || v === null ? undefined : Number(v),
+                    })
+                "
+              />
+              <ElSelect
+                :model-value="draft.widthUnit"
+                class="dt-col-unit"
+                @update:model-value="
+                  (v: string | number | boolean) =>
+                    patchColumnUnit(
+                      draft.fieldKey,
+                      v === '%' ? '%' : 'px',
+                      draft.width,
+                    )
+                "
+              >
+                <ElOption label="px" value="px" />
+                <ElOption label="%" value="%" />
+              </ElSelect>
+              <ElSelect
+                :model-value="draft.align"
+                @update:model-value="
+                  (v: string | number | boolean) =>
+                    patchColumn(draft.fieldKey, {
+                      align: String(v || '') as any,
+                    })
+                "
+              >
+                <ElOption label="默认" value="" />
+                <ElOption label="左" value="left" />
+                <ElOption label="中" value="center" />
+                <ElOption label="右" value="right" />
+              </ElSelect>
             </div>
-          </template>
-          <div v-else class="field-tip">
+          </div>
+          <div
+            v-if="!colDrafts.length && widget.props?.columnsComplete === true"
+            class="field-tip"
+          >
+            已删除全部列，可继续添加子表列或自定义列
+          </div>
+          <div v-else-if="!colDrafts.length" class="field-tip">
             未绑定子表时运行时仅展示结构占位；绑定后可配置列标题、列宽、对齐与显隐。
+          </div>
+
+          <div class="dt-col-add">
+            <div v-if="boundSubTable" class="dt-col-add__row">
+              <ElSelect
+                v-model="columnAddKey"
+                filterable
+                placeholder="选择子表列"
+                class="dt-col-add__select"
+              >
+                <ElOption
+                  v-for="col in addableSubColumns"
+                  :key="col.fieldKey || col.key"
+                  :label="col.label || col.fieldKey || col.key"
+                  :value="col.fieldKey || col.key || ''"
+                />
+              </ElSelect>
+              <button
+                type="button"
+                class="mini-btn"
+                @click="addSubColumn(columnAddKey)"
+              >
+                添加
+              </button>
+            </div>
+            <div class="dt-col-add__row">
+              <ElInput v-model="columnCustomKey" placeholder="字段 key" />
+              <ElInput v-model="columnCustomLabel" placeholder="列标题" />
+              <button type="button" class="mini-btn" @click="addCustomColumn">
+                添加自定义列
+              </button>
+            </div>
           </div>
         </template>
       </ElForm>
@@ -1738,6 +1928,67 @@ function removeTableOp(index: number) {
   display: inline-flex;
   gap: 2px;
   align-items: center;
+}
+
+.dt-col-drag-handle {
+  flex: none;
+  padding: 0 2px;
+  font-size: 12px;
+  line-height: 16px;
+  color: #c0c4cc;
+  cursor: grab;
+  user-select: none;
+}
+
+.dt-col-drag-handle:hover {
+  color: #909399;
+}
+
+.dt-col-row.is-dragging {
+  opacity: 0.5;
+}
+
+.dt-col-row.is-drag-over {
+  border-top: 1px dashed #2563eb;
+}
+
+.dt-col-custom-tag {
+  flex: none;
+  padding: 0 5px;
+  font-size: 10px;
+  line-height: 14px;
+  color: #2563eb;
+  background: #ecf5ff;
+  border-radius: 3px;
+}
+
+.dt-col-edit {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  font-size: 11px;
+  color: #606266;
+  white-space: nowrap;
+}
+
+.dt-col-add {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 0 2px;
+  border-top: 1px dashed #ebeef5;
+}
+
+.dt-col-add__row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.dt-col-add__row .el-input,
+.dt-col-add__select {
+  flex: 1;
+  min-width: 0;
 }
 
 .op-icon:disabled {

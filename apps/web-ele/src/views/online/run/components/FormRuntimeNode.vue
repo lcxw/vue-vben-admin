@@ -42,6 +42,13 @@ export interface RuntimeHelpers {
   subTables?: () => FormSubTable[];
   /** 按子表 edgeId 取只读行数据（业务表格控件用） */
   subRowsOf?: (edgeId: string) => any[];
+  /** 编辑态本地草稿：更新子表指定行某字段（业务表格行内编辑用，不直连后端） */
+  updateSubRow?: (
+    edgeId: string,
+    rowIndex: number,
+    fieldKey: string,
+    value: any,
+  ) => void;
 }
 
 const props = withDefaults(
@@ -170,6 +177,25 @@ function columnStyle(col: {
   return style;
 }
 
+/** 单元格展示文本：优先取字段值，其次字典标签；空值显示「-」（0 需显示为 0）。 */
+function cellText(row: Record<string, any>, col: { fieldKey: string }): string {
+  const raw = row[col.fieldKey];
+  if (raw !== undefined && raw !== null && raw !== '') return String(raw);
+  const label = row._labels?.[col.fieldKey];
+  if (label !== undefined && label !== null && label !== '')
+    return String(label);
+  return '-';
+}
+
+/** 行内编辑输入框的值：空值回退为空字符串。 */
+function cellEditableValue(
+  row: Record<string, any>,
+  col: { fieldKey: string },
+): string {
+  const raw = row[col.fieldKey];
+  return raw === undefined || raw === null ? '' : String(raw);
+}
+
 function onButtonClick() {
   emit('click', props.field);
 }
@@ -229,7 +255,26 @@ function onChange(v: any, extra?: any) {
               :key="col.fieldKey"
               :style="columnStyle(col)"
             >
-              {{ row[col.fieldKey] ?? '-' }}
+              <ElInput
+                v-if="
+                  mode === 'edit' &&
+                  col.editable &&
+                  boundSubTable &&
+                  helpers.updateSubRow
+                "
+                size="small"
+                :model-value="cellEditableValue(row, col)"
+                @update:model-value="
+                  (v: string) =>
+                    helpers.updateSubRow?.(
+                      boundSubTable?.edgeId ?? '',
+                      ri,
+                      col.fieldKey,
+                      v,
+                    )
+                "
+              />
+              <template v-else>{{ cellText(row, col) }}</template>
             </td>
           </tr>
           <tr v-if="!boundRows.length">
@@ -542,6 +587,10 @@ function onChange(v: any, extra?: any) {
 .rt-mini-table th {
   color: #606266;
   background: #f8f8f9;
+}
+
+.rt-mini-table .el-input {
+  width: 100%;
 }
 
 .rt-mini-empty {

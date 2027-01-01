@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import type { FormDesignDoc } from './types';
+import type { DesignWidget, FormDesignDoc, TableCellPlacement } from './types';
 
 import { ElButton, ElForm } from 'element-plus';
 
@@ -20,6 +20,7 @@ const emit = defineEmits<{
   duplicateWidget: [key: string];
   removeWidget: [key: string];
   select: [kind: string, key?: string];
+  updateCell: [widget: DesignWidget, cell: TableCellPlacement];
 }>();
 
 function onTopDrop(event: DragEvent) {
@@ -80,6 +81,7 @@ function onTopDrop(event: DragEvent) {
               @duplicate-widget="(k) => emit('duplicateWidget', k)"
               @remove-widget="(k) => emit('removeWidget', k)"
               @select="(k, key) => emit('select', k, key)"
+              @update-cell="(w, c) => emit('updateCell', w, c)"
             />
           </div>
         </ElForm>
@@ -161,8 +163,8 @@ function onTopDrop(event: DragEvent) {
 }
 
 .edit-empty.is-disabled {
-  cursor: default;
   color: #909399;
+  cursor: default;
 }
 
 .edit-empty.is-disabled:hover {
@@ -175,8 +177,8 @@ function onTopDrop(event: DragEvent) {
 }
 
 .detail-badge {
-  margin-left: 8px;
   padding: 1px 8px;
+  margin-left: 8px;
   font-size: 11px;
   color: #e6a23c;
   background: #fdf6ec;

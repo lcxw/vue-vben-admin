@@ -860,6 +860,17 @@ function onAddWidget(kind: string, parentKey?: string) {
   addWidgetKind(kind, parentKey);
 }
 
+function onUpdateTableCell(widget: any, cell: any) {
+  if (!widget) return;
+  if (!widget.props || typeof widget.props !== 'object') widget.props = {};
+  widget.props.cell = {
+    row: Math.max(1, Math.round(Number(cell?.row) || 1)),
+    col: Math.max(1, Math.round(Number(cell?.col) || 1)),
+    rowSpan: Math.max(1, Math.round(Number(cell?.rowSpan) || 1)),
+    colSpan: Math.max(1, Math.round(Number(cell?.colSpan) || 1)),
+  };
+}
+
 function onFieldDragStart(event: DragEvent, field: string) {
   event.dataTransfer?.setData('text/lunar-field', field);
   event.dataTransfer?.setData('text/plain', field);
@@ -1569,6 +1580,7 @@ onMounted(() => {
             @duplicate-widget="duplicateCondition"
             @remove-widget="removeCondition"
             @select="onCanvasSelect"
+            @update-cell="onUpdateTableCell"
           />
 
           <div v-else-if="doc && isChartView" class="chart-canvas">

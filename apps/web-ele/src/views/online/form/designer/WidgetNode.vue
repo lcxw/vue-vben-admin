@@ -3,9 +3,10 @@ import type {
   DataTableColumnConfig,
   DesignWidget,
   FormDesignDoc,
+  TableCellPlacement,
 } from './types';
 
-import { computed } from 'vue';
+import { computed, onBeforeUnmount, ref } from 'vue';
 
 import { ElButton, ElFormItem, ElImage, ElTabPane, ElTabs } from 'element-plus';
 
@@ -33,6 +34,7 @@ const emit = defineEmits<{
   duplicateWidget: [key: string];
   removeWidget: [key: string];
   select: [kind: string, key?: string];
+  updateCell: [widget: DesignWidget, cell: TableCellPlacement];
 }>();
 
 const widget = computed(() => props.widget);
@@ -163,6 +165,217 @@ function cellStyle(child: DesignWidget) {
     minWidth: 0,
   };
 }
+
+// ---- 表格容器：单元格拖拽移动 / 拖拽缩放 ----
+const cellDragKey = ref<null | string>(null);
+const cellDragOverKey = ref<null | string>(null);
+
+interface ResizeState {
+  key: string;
+  startX: number;
+  startY: number;
+  cellW: number;
+  cellH: number;
+  startRowSpan: number;
+  startColSpan: number;
+  row: number;
+  col: number;
+  maxRowSpan: number;
+  maxColSpan: number;
+}
+
+const resizeState = ref<null | ResizeState>(null);
+let resizeMoveHandler: ((ev: PointerEvent) => void) | null = null;
+let resizeUpHandler: ((ev: PointerEvent) => void) | null = null;
+
+function clampNum(value: number, min: number, max: number) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function childCell(child: DesignWidget) {
+  return cellByKey.value.get(child.key);
+}
+
+function findChildByKey(key: string) {
+  return widget.value.children?.find((c) => c.key === key);
+}
+
+function clearDragState() {
+  cellDragKey.value = null;
+  cellDragOverKey.value = null;
+}
+
+function onCellDragStart(child: DesignWidget, event: DragEvent) {
+  cellDragKey.value = child.key;
+  cellDragOverKey.value = null;
+  event.dataTransfer?.setData('text/plain', child.key);
+  if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+}
+
+function onCellDragEnd() {
+  clearDragState();
+}
+
+function onCellDragOver(child: DesignWidget, event: DragEvent) {
+  if (!cellDragKey.value || cellDragKey.value === child.key) return;
+  event.preventDefault();
+  event.stopPropagation();
+  cellDragOverKey.value = child.key;
+}
+
+function onCellDragLeave(child: DesignWidget) {
+  if (cellDragOverKey.value === child.key) cellDragOverKey.value = null;
+}
+
+function onCellDrop(targetChild: DesignWidget, event: DragEvent) {
+  const fromKey =
+    cellDragKey.value || event.dataTransfer?.getData('text/plain') || '';
+  if (!fromKey) return;
+  const source = findChildByKey(fromKey);
+  if (!source) return;
+  if (fromKey === targetChild.key) {
+    clearDragState();
+    return;
+  }
+  const targetCell = childCell(targetChild);
+  const sourceCell = childCell(source);
+  if (!targetCell || !sourceCell) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const layout = tableLayout.value;
+  const rows = Math.max(1, layout?.rows ?? targetCell.row);
+  const cols = Math.max(1, layout?.cols ?? targetCell.col);
+  const rowSpan = clampNum(
+    sourceCell.rowSpan,
+    1,
+    Math.max(1, rows - targetCell.row + 1),
+  );
+  const colSpan = clampNum(
+    sourceCell.colSpan,
+    1,
+    Math.max(1, cols - targetCell.col + 1),
+  );
+  source.props = source.props || {};
+  source.props.cell = {
+    row: targetCell.row,
+    col: targetCell.col,
+    rowSpan,
+    colSpan,
+  };
+  if (targetChild.props) delete targetChild.props.cell;
+  emit('updateCell', source, source.props.cell);
+  clearDragState();
+}
+
+function onGridDrop(event: DragEvent) {
+  if (!cellDragKey.value) {
+    onZoneDrop(event);
+    return;
+  }
+  const source = findChildByKey(cellDragKey.value);
+  const layout = tableLayout.value;
+  if (!source || !layout) {
+    clearDragState();
+    return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  const gridEl = event.currentTarget as HTMLElement;
+  const rect = gridEl.getBoundingClientRect();
+  const rows = Math.max(1, layout.rows);
+  const cols = Math.max(1, layout.cols);
+  const col = clampNum(
+    Math.floor((event.clientX - rect.left) / (rect.width / cols)) + 1,
+    1,
+    cols,
+  );
+  const row = clampNum(
+    Math.floor((event.clientY - rect.top) / (rect.height / rows)) + 1,
+    1,
+    rows,
+  );
+  const sourceCell = childCell(source);
+  const rowSpan = clampNum(
+    sourceCell?.rowSpan ?? 1,
+    1,
+    Math.max(1, rows - row + 1),
+  );
+  const colSpan = clampNum(
+    sourceCell?.colSpan ?? 1,
+    1,
+    Math.max(1, cols - col + 1),
+  );
+  source.props = source.props || {};
+  source.props.cell = { row, col, rowSpan, colSpan };
+  emit('updateCell', source, source.props.cell);
+  clearDragState();
+}
+
+function onCellResizeStart(child: DesignWidget, event: PointerEvent) {
+  const cell = childCell(child);
+  const layout = tableLayout.value;
+  if (!cell || !layout) return;
+  const gridEl = (event.currentTarget as HTMLElement).closest(
+    '.node-table-grid',
+  ) as HTMLElement | null;
+  const rect = gridEl?.getBoundingClientRect();
+  const rows = Math.max(1, layout.rows);
+  const cols = Math.max(1, layout.cols);
+  const gap = layout.gap || 0;
+  const cellW = rect ? Math.max(1, (rect.width - gap * (cols - 1)) / cols) : 1;
+  const cellH = rect ? Math.max(1, (rect.height - gap * (rows - 1)) / rows) : 1;
+  resizeState.value = {
+    key: child.key,
+    startX: event.clientX,
+    startY: event.clientY,
+    cellW,
+    cellH,
+    startRowSpan: cell.rowSpan,
+    startColSpan: cell.colSpan,
+    row: cell.row,
+    col: cell.col,
+    maxRowSpan: Math.max(1, rows - cell.row + 1),
+    maxColSpan: Math.max(1, cols - cell.col + 1),
+  };
+
+  resizeMoveHandler = (ev: PointerEvent) => {
+    const state = resizeState.value;
+    if (!state) return;
+    const dCol = Math.round((ev.clientX - state.startX) / state.cellW);
+    const dRow = Math.round((ev.clientY - state.startY) / state.cellH);
+    const colSpan = clampNum(state.startColSpan + dCol, 1, state.maxColSpan);
+    const rowSpan = clampNum(state.startRowSpan + dRow, 1, state.maxRowSpan);
+    const target = findChildByKey(state.key);
+    if (!target) return;
+    target.props = target.props || {};
+    target.props.cell = {
+      row: state.row,
+      col: state.col,
+      rowSpan,
+      colSpan,
+    };
+    emit('updateCell', target, target.props.cell);
+  };
+  resizeUpHandler = () => cleanupResize();
+  window.addEventListener('pointermove', resizeMoveHandler);
+  window.addEventListener('pointerup', resizeUpHandler);
+  window.addEventListener('pointercancel', resizeUpHandler);
+}
+
+function cleanupResize() {
+  if (resizeMoveHandler) {
+    window.removeEventListener('pointermove', resizeMoveHandler);
+  }
+  if (resizeUpHandler) {
+    window.removeEventListener('pointerup', resizeUpHandler);
+    window.removeEventListener('pointercancel', resizeUpHandler);
+  }
+  resizeMoveHandler = null;
+  resizeUpHandler = null;
+  resizeState.value = null;
+}
+
+onBeforeUnmount(cleanupResize);
 </script>
 
 <template>
@@ -269,14 +482,43 @@ function cellStyle(child: DesignWidget) {
       class="node-table-grid"
       :style="nodeGridStyle"
       @dragover="onZoneDragOver"
-      @drop="onZoneDrop"
+      @drop="onGridDrop"
     >
       <div
         v-for="child in widget.children"
         :key="child.key"
         class="node-table-cell"
+        :class="{
+          'is-cell-dragging': cellDragKey === child.key,
+          'is-cell-drag-over':
+            cellDragOverKey === child.key && cellDragKey !== child.key,
+        }"
         :style="cellStyle(child)"
+        @dragover="onCellDragOver(child, $event)"
+        @dragleave="onCellDragLeave(child)"
+        @drop="onCellDrop(child, $event)"
       >
+        <button
+          type="button"
+          class="cell-drag-handle"
+          title="拖拽移动单元格"
+          aria-label="拖拽移动单元格"
+          draggable="true"
+          @dragstart.stop="onCellDragStart(child, $event)"
+          @dragend.stop="onCellDragEnd"
+          @click.stop
+        >
+          ⋮⋮
+        </button>
+        <button
+          type="button"
+          class="cell-resize-handle"
+          title="拖拽调整跨度"
+          aria-label="拖拽调整跨度"
+          draggable="false"
+          @pointerdown.stop.prevent="onCellResizeStart(child, $event)"
+          @click.stop
+        ></button>
         <WidgetNode
           :detail-mode="detailMode"
           :doc="doc"
@@ -290,6 +532,7 @@ function cellStyle(child: DesignWidget) {
           @duplicate-widget="(k) => emit('duplicateWidget', k)"
           @remove-widget="(k) => emit('removeWidget', k)"
           @select="(k, key) => emit('select', k, key)"
+          @update-cell="(w, c) => emit('updateCell', w, c)"
         />
       </div>
       <div v-if="!widget.children?.length" class="node-empty">
@@ -329,6 +572,7 @@ function cellStyle(child: DesignWidget) {
         @duplicate-widget="(k) => emit('duplicateWidget', k)"
         @remove-widget="(k) => emit('removeWidget', k)"
         @select="(k, key) => emit('select', k, key)"
+        @update-cell="(w, c) => emit('updateCell', w, c)"
       />
       <div v-if="!widget.children?.length" class="node-empty">
         拖入字段或组件到本块
@@ -385,6 +629,7 @@ function cellStyle(child: DesignWidget) {
             @duplicate-widget="(k) => emit('duplicateWidget', k)"
             @remove-widget="(k) => emit('removeWidget', k)"
             @select="(k, key) => emit('select', k, key)"
+            @update-cell="(w, c) => emit('updateCell', w, c)"
           />
           <div v-if="!panel.children?.length" class="node-empty">
             拖入字段或组件到本面板
@@ -431,6 +676,7 @@ function cellStyle(child: DesignWidget) {
         @duplicate-widget="(k) => emit('duplicateWidget', k)"
         @remove-widget="(k) => emit('removeWidget', k)"
         @select="(k, key) => emit('select', k, key)"
+        @update-cell="(w, c) => emit('updateCell', w, c)"
       />
     </div>
   </div>
@@ -528,7 +774,67 @@ function cellStyle(child: DesignWidget) {
 }
 
 .node-table-cell {
+  position: relative;
   min-width: 0;
+}
+
+.cell-drag-handle {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  font-size: 10px;
+  line-height: 1;
+  color: #909399;
+  cursor: grab;
+  background: #fff;
+  border: 1px solid #e4e7ed;
+  border-radius: 3px;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.node-table-cell:hover .cell-drag-handle {
+  opacity: 0.8;
+}
+
+.cell-drag-handle:hover {
+  color: #409eff;
+  opacity: 1;
+}
+
+.cell-resize-handle {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  z-index: 2;
+  width: 12px;
+  height: 12px;
+  cursor: nwse-resize;
+  background: #fff;
+  border: 1px solid #c0c4cc;
+  border-right: 2px solid #409eff;
+  border-bottom: 2px solid #409eff;
+  border-radius: 2px;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.node-table-cell:hover .cell-resize-handle {
+  opacity: 1;
+}
+
+.node-table-cell.is-cell-dragging {
+  opacity: 0.5;
+}
+
+.node-table-cell.is-cell-drag-over {
+  outline: 2px dashed #409eff;
 }
 
 .node-empty {

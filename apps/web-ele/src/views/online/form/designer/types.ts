@@ -78,6 +78,10 @@ export interface DataTableColumnConfig {
   align?: '' | 'center' | 'left' | 'right';
   /** false 时运行期隐藏该列；缺省视为可见 */
   visible?: boolean;
+  /** 自定义列：字段 key 不要求存在于绑定子表列中 */
+  custom?: boolean;
+  /** 运行期编辑页允许行内编辑 */
+  editable?: boolean;
 }
 
 /** 运行时/设计态统一解析后的业务表格列。 */
@@ -87,6 +91,10 @@ export interface DataTableResolvedColumn {
   width?: number;
   widthUnit: '%' | 'px';
   align: '' | 'center' | 'left' | 'right';
+  /** 自定义列：字段 key 不要求存在于绑定子表列中 */
+  custom: boolean;
+  /** 运行期编辑页允许行内编辑 */
+  editable: boolean;
 }
 
 /** 列宽单位归一：仅 px / % 两种，缺省视为 px。 */
@@ -106,8 +114,9 @@ export function formatDataTableWidth(
 
 /**
  * 解析业务表格最终列：
- * - `props.columns` 存在时，先按配置顺序输出 `visible !== false` 且字段存在于子表列的项；
- *   再按子表列顺序把未出现在配置中的列作为默认可见列追加到末尾；显式 `visible:false` 不渲染，配置中已不存在于子表的列丢弃；
+ * - `props.columns` 存在或 `columnsComplete=true` 时，先按配置顺序输出有效项；
+ *   自定义列（`custom:true`）允许字段不在子表列中；显式 `visible:false` 不渲染但记入 seen 避免补齐重新出现；
+ *   非 complete 时再按子表列顺序把未出现在配置中的列作为默认可见列追加到末尾；complete=true 时即使为空也返回空数组；
  * - 否则兼容旧数据：`props.columnKeys` 非空时只显示选中列；
  * - 都未配置时展示子表全部列。
  */
@@ -120,38 +129,46 @@ export function resolveDataTableColumns(
   const cfgList: DataTableColumnConfig[] = Array.isArray(props?.columns)
     ? (props.columns as DataTableColumnConfig[])
     : [];
+  const complete = props?.columnsComplete === true;
 
-  if (cfgList.length > 0) {
+  if (cfgList.length > 0 || complete) {
     const resolved: DataTableResolvedColumn[] = [];
     const seen = new Set<string>();
     for (const cfg of cfgList) {
       if (!cfg) continue;
       const fieldKey = cfg.fieldKey;
+      if (!fieldKey || seen.has(fieldKey)) continue;
       const col = byKey.get(fieldKey);
-      if (!col || seen.has(fieldKey)) continue;
+      if (!col && !cfg.custom) continue;
       seen.add(fieldKey);
       if (cfg.visible === false) continue;
       const width =
         typeof cfg.width === 'number' && cfg.width > 0 ? cfg.width : undefined;
       resolved.push({
         fieldKey,
-        label: cfg.label || col.label || fieldKey,
+        label: cfg.label || col?.label || fieldKey,
         width,
         widthUnit: width ? normalizeWidthUnit(cfg.widthUnit) : 'px',
         align: cfg.align || '',
+        custom: Boolean(cfg.custom),
+        editable: Boolean(cfg.editable),
       });
     }
-    // 子表中未出现在配置里的列，按子表顺序补齐为默认可见。
-    for (const col of all) {
-      const fieldKey = col.fieldKey || col.key || '';
-      if (seen.has(fieldKey)) continue;
-      seen.add(fieldKey);
-      resolved.push({
-        fieldKey,
-        label: col.label || '',
-        widthUnit: 'px',
-        align: '',
-      });
+    if (!complete) {
+      // 子表中未出现在配置里的列，按子表顺序补齐为默认可见。
+      for (const col of all) {
+        const fieldKey = col.fieldKey || col.key || '';
+        if (seen.has(fieldKey)) continue;
+        seen.add(fieldKey);
+        resolved.push({
+          fieldKey,
+          label: col.label || '',
+          widthUnit: 'px',
+          align: '',
+          custom: false,
+          editable: false,
+        });
+      }
     }
     return resolved;
   }
@@ -166,6 +183,8 @@ export function resolveDataTableColumns(
       label: c.label || '',
       widthUnit: 'px',
       align: '',
+      custom: false,
+      editable: false,
     }));
   }
 
@@ -174,6 +193,8 @@ export function resolveDataTableColumns(
     label: c.label || '',
     widthUnit: 'px',
     align: '',
+    custom: false,
+    editable: false,
   }));
 }
 

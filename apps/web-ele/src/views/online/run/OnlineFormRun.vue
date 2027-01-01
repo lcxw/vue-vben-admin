@@ -644,6 +644,12 @@ const helpers: RuntimeHelpers = {
         ''),
   subTables: () => subTables.value,
   subRowsOf: (edgeId) => subRowsMap.value[edgeId] ?? [],
+  updateSubRow: (edgeId, rowIndex, fieldKey, value) => {
+    const rows = subRowsMap.value[edgeId];
+    const row = rows?.[rowIndex];
+    if (!row) return;
+    row[fieldKey] = value;
+  },
 };
 
 async function load() {
