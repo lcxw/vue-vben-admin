@@ -3,7 +3,16 @@
  *
  * formId = 业务表单（容器），viewId = 容器下的视图；列表/新建/设计/发布/运行都走这里。
  */
+import type {
+  FormRenderVo,
+  OnlineFormPublishV6Req,
+  OnlineFormPublishV6Result,
+} from './types';
+
+import type { SystemRole } from '#/api/system/role';
+
 import { requestClient } from '#/api/request';
+import { getAllRoles } from '#/api/system/role';
 
 export interface FormSummary {
   categoryId?: string;
@@ -123,24 +132,18 @@ export interface FormDetail {
 export interface CreateFormReq {
   autoRelation?: boolean;
   categoryId?: string;
-  dblinkCode: string;
+  dblinkCode?: string;
   formCode?: string;
   formKind?: number;
   formName: string;
   icon?: string;
-  masterTable: string;
+  masterTable?: string;
   relatedTables?: string[];
   remark?: string;
 }
 
-export interface PublishFormReq {
-  entryViewId?: string;
-  formId: string;
-  icon?: string;
-  menuName?: string;
-  menuParentId?: string;
-  sortable?: number;
-}
+/** v6 发布请求/响应类型见 `api/online/types.ts`：OnlineFormPublishV6Req / OnlineFormPublishV6Result */
+export type { OnlineFormPublishV6Req, OnlineFormPublishV6Result };
 
 // ---------------- 列表 / 新建 ----------------
 
@@ -280,13 +283,18 @@ export function syncFormViews(data: {
 // ---------------- 发布 ----------------
 
 export function publishForm(
-  data: PublishFormReq,
-): Promise<{ formId: string; menuId: string }> {
+  data: OnlineFormPublishV6Req,
+): Promise<OnlineFormPublishV6Result> {
   return requestClient.post('/online/form/publish', data);
 }
 
 export function unpublishForm(formId: string): Promise<unknown> {
   return requestClient.post<unknown>('/online/form/unpublish', { formId });
+}
+
+/** 全量角色列表（发布授权勾选用）：复用系统 `/role/roleList` */
+export function listRoles(): Promise<SystemRole[]> {
+  return getAllRoles();
 }
 
 export function getFormMenuOptions(): Promise<
@@ -297,8 +305,8 @@ export function getFormMenuOptions(): Promise<
 
 // ---------------- 运行时 ----------------
 
-export function renderForm(formId: string): Promise<unknown> {
-  return requestClient.post('/online/form/render', { formId });
+export function renderForm(formId: string): Promise<FormRenderVo> {
+  return requestClient.post<FormRenderVo>('/online/form/render', { formId });
 }
 
 export function aggregateForm(

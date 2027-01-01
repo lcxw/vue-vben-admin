@@ -27,6 +27,7 @@ import type {
   FormWidgetEvent,
   OnlineDictVO,
 } from '#/api/online/types';
+import type { SystemRole } from '#/api/system/role';
 
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -34,15 +35,18 @@ import { useRoute, useRouter } from 'vue-router';
 import {
   ElButton,
   ElCheckbox,
+  ElCheckboxGroup,
   ElDialog,
   ElDrawer,
   ElForm,
   ElFormItem,
   ElInput,
+  ElInputNumber,
   ElMessage,
-  ElMessageBox,
   ElOption,
   ElSelect,
+  ElStep,
+  ElSteps,
   ElTable,
   ElTableColumn,
   ElTag,
@@ -54,15 +58,18 @@ import {
   deleteFormRelation,
   getFormDetail,
   getFormMenuOptions,
+  listRoles,
   publishForm,
   removeFormTable,
   saveFormFields,
   saveFormRelation,
   saveFormView,
+  suggestFormRelations,
   syncFormViews,
+  unpublishForm,
   updateForm,
 } from '#/api/online/formCenter';
-import { getSchemaTables } from '#/api/online/modeling';
+import { getCategoryTree, getSchemaTables } from '#/api/online/modeling';
 
 import {
   confirmAction,
@@ -88,7 +95,17 @@ const route = useRoute();
 const router = useRouter();
 const { has } = usePermission();
 
-const formId = computed(() => String(route.query.formId || ''));
+// 兼容 formId / pageId 两个 query 参数
+const formId = computed(() =>
+  String(route.query.formId || route.query.pageId || ''),
+);
+
+/** 向导步骤：1 基础信息 / 2 数据模型 / 3 页面设计 / 4 权限与发布 */
+const stepFromQuery = Number(route.query.step);
+const currentStep = ref(
+  stepFromQuery >= 1 && stepFromQuery <= 4 ? stepFromQuery : 3,
+);
+
 const detail = ref<FormDetail | null>(null);
 const loading = ref(false);
 const saving = ref(false);
@@ -121,6 +138,176 @@ const masterTable = computed<FormTable | null>(() => {
   const tables = detail.value?.tables || [];
   return tables.find((t) => t.isMaster === 1) || tables[0] || null;
 });
+
+// ---------------- 向导步骤 / 基础信息 ----------------
+
+const STATUS_LABELS: Record<number, string> = {
+  0: '草稿',
+  1: '已建模',
+  2: '已设计',
+  3: '已发布',
+};
+
+function statusLabel(): string {
+  const d = detail.value;
+  if (!d) return '';
+  if (d.published === 1) return '已发布';
+  return STATUS_LABELS[Number(d.status)] || '草稿';
+}
+
+const basicModel = reactive({
+  formName: '',
+  formCode: '',
+  categoryId: '',
+  icon: '',
+  remark: '',
+});
+const categories = ref<Array<{ categoryId: string; categoryName: string }>>([]);
+const basicSaving = ref(false);
+
+function syncBasicModel() {
+  const d = detail.value;
+  if (!d) return;
+  Object.assign(basicModel, {
+    formName: d.formName || '',
+    formCode: d.formCode || '',
+    categoryId: d.categoryId || '',
+    icon: d.icon || '',
+    remark: d.remark || '',
+  });
+}
+
+async function loadCategories() {
+  try {
+    const tree = await getCategoryTree();
+    const flat: Array<{ categoryId: string; categoryName: string }> = [];
+    const walk = (nodes: any[]) => {
+      (nodes || []).forEach((n) => {
+        flat.push({ categoryId: n.categoryId, categoryName: n.categoryName });
+        walk(n.children || []);
+      });
+    };
+    walk(tree || []);
+    categories.value = flat;
+  } catch {
+    categories.value = [];
+  }
+}
+
+async function saveBasic() {
+  if (!detail.value) return;
+  basicSaving.value = true;
+  try {
+    const ok = await withFeedback(
+      () =>
+        updateForm({
+          categoryId: basicModel.categoryId || undefined,
+          formCode: basicModel.formCode.trim() || undefined,
+          formId: formId.value,
+          formKind: detail.value?.formKind,
+          formName: basicModel.formName.trim(),
+          icon: basicModel.icon || undefined,
+          remark: basicModel.remark || undefined,
+        }),
+      '基础信息已保存',
+    );
+    if (ok) await load();
+  } finally {
+    basicSaving.value = false;
+  }
+}
+
+function goStep(step: number) {
+  if (!detail.value || loading.value) return;
+  currentStep.value = step;
+  router.replace({
+    query: { ...route.query, step: String(step) },
+  });
+}
+
+// ---------------- Step2 智能推荐关系 ----------------
+
+interface RelationSuggestion {
+  cardinality?: string;
+  fromColumn: string;
+  fromTableId: string;
+  fromTableName: string;
+  label: string;
+  toColumn: string;
+  toTableId: string;
+  toTableName: string;
+}
+const relationSuggestions = ref<RelationSuggestion[]>([]);
+
+async function loadSuggestions() {
+  try {
+    relationSuggestions.value = await suggestFormRelations(formId.value);
+  } catch {
+    relationSuggestions.value = [];
+  }
+}
+
+async function adoptSuggestion(s: RelationSuggestion) {
+  const ok = await withFeedback(
+    () =>
+      saveFormRelation(formId.value, {
+        cardinality: s.cardinality,
+        fromColumn: s.fromColumn,
+        fromTableId: s.fromTableId,
+        toColumn: s.toColumn,
+        toTableId: s.toTableId,
+      }),
+    '关系已采纳',
+  );
+  if (!ok) return;
+  await load();
+  await loadSuggestions();
+}
+
+// ---------------- Step4 权限与发布 ----------------
+
+const ACTION_OPTIONS = [
+  { label: '查看', value: 'view' },
+  { label: '新增', value: 'add' },
+  { label: '编辑', value: 'edit' },
+  { label: '删除', value: 'delete' },
+  { label: '导出', value: 'export' },
+  { label: '导入', value: 'import' },
+] as const;
+
+const roles = ref<SystemRole[]>([]);
+const menuOptions = ref<Array<{ id: string; name: string }>>([]);
+const publishModel = reactive({
+  menuName: '',
+  menuParentId: 'ui-menu-online',
+  icon: '',
+  entryViewId: '',
+  sortable: 0,
+  actions: ['view', 'add', 'edit', 'delete', 'export'] as string[],
+  roleIds: [] as string[],
+});
+
+async function loadPublishDefaults() {
+  const d = detail.value;
+  if (!d) return;
+  publishModel.menuName = d.formName || '';
+  publishModel.icon = d.icon || '';
+  publishModel.entryViewId =
+    d.defaultViewId ||
+    views.value.find((v) => v.viewType === 1)?.viewId ||
+    views.value[0]?.viewId ||
+    '';
+  try {
+    menuOptions.value = await getFormMenuOptions();
+  } catch {
+    menuOptions.value = [];
+  }
+  try {
+    roles.value = await listRoles();
+  } catch {
+    roles.value = [];
+  }
+}
 
 type TagType = 'danger' | 'info' | 'primary' | 'success' | 'warning';
 
@@ -311,6 +498,10 @@ async function load() {
   try {
     detail.value = await getFormDetail(formId.value);
     dicts.value = await getOnlineDictList().catch(() => []);
+    syncBasicModel();
+    fillModel();
+    await loadCategories();
+    await loadPublishDefaults();
     const preferred =
       views.value.find((v) => v.viewId === detail.value?.defaultViewId) ||
       views.value[0];
@@ -604,15 +795,29 @@ const addTableOptions = ref<
   Array<{ tableComment?: string; tableName: string }>
 >([]);
 const addTableSelected = ref<string[]>([]);
+const modelTableSelected = ref('');
 
-async function openModel() {
+const selectedModelColumns = computed(() =>
+  modelColumns.value.filter((c) => c.tableModelId === modelTableSelected.value),
+);
+
+function fillModel() {
   if (!detail.value) return;
   modelTables.value = detail.value.tables;
+  const exists = modelTables.value.some(
+    (t) => t.tableModelId === modelTableSelected.value,
+  );
+  if (!exists)
+    modelTableSelected.value = modelTables.value[0]?.tableModelId || '';
   const rows: Array<FormColumn & { sync?: boolean }> = [];
   detail.value.tables.forEach((t) => {
     t.columns.forEach((c) => rows.push({ ...c, sync: true }));
   });
   modelColumns.value = rows;
+}
+
+async function openModel() {
+  fillModel();
   modelVisible.value = true;
 }
 
@@ -643,7 +848,10 @@ async function saveModelFields() {
 }
 
 async function openAddTable() {
-  if (!detail.value?.dblinkCode) return;
+  if (!detail.value?.dblinkCode) {
+    ElMessage.warning('当前表单未绑定数据源，暂无可导入的物理表');
+    return;
+  }
   addTableSelected.value = [];
   addTableOptions.value = await getSchemaTables(detail.value.dblinkCode);
   addTableVisible.value = true;
@@ -720,57 +928,35 @@ function columnsOfTable(tableId: string) {
   );
 }
 
-// ---------------- 发布 / 改名 ----------------
-
-const publishVisible = ref(false);
-const menuOptions = ref<Array<{ id: string; name: string }>>([]);
-const publishFormModel = reactive({
-  entryViewId: '',
-  menuName: '',
-  menuParentId: 'ui-menu-online',
-});
-
-async function openPublish() {
-  if (dirty.value && !(await persist(true))) return;
-  publishFormModel.menuName = detail.value?.formName || '';
-  publishFormModel.entryViewId =
-    detail.value?.defaultViewId ||
-    views.value.find((v) => v.viewType === 1)?.viewId ||
-    views.value[0]?.viewId ||
-    '';
-  try {
-    menuOptions.value = await getFormMenuOptions();
-  } catch {
-    menuOptions.value = [];
-  }
-  publishVisible.value = true;
-}
+// ---------------- 发布（Step4 内嵌面板） ----------------
 
 async function submitPublish() {
-  const ok = await withFeedback(
-    () =>
-      publishForm({
-        entryViewId: publishFormModel.entryViewId,
-        formId: formId.value,
-        menuName: publishFormModel.menuName,
-        menuParentId: publishFormModel.menuParentId,
-      }),
-    '已发布，菜单已生成',
-  );
-  if (!ok) return;
-  publishVisible.value = false;
-  await load();
+  if (!detail.value) return;
+  try {
+    const result = await publishForm({
+      actions: publishModel.actions,
+      entryViewId: publishModel.entryViewId || undefined,
+      formId: formId.value,
+      icon: publishModel.icon || undefined,
+      menuName: publishModel.menuName || undefined,
+      menuParentId: publishModel.menuParentId || undefined,
+      roleIds: publishModel.roleIds,
+      sortable: publishModel.sortable,
+    });
+    const permCount = (result?.permCodes || []).length;
+    ElMessage.success(
+      `已发布，菜单 ${result?.menuId || ''}，生成 ${permCount} 个按钮权限码；可在 系统管理→角色→分配权限 中勾选菜单授权`,
+    );
+    await load();
+  } catch (error) {
+    console.error('[online] publish failed', error);
+  }
 }
 
-async function renameForm() {
-  const res = await ElMessageBox.prompt('表单名称', '重命名', {
-    inputValue: detail.value?.formName || '',
-    showCancelButton: true,
-  }).catch(() => null);
-  if (!res) return;
+async function onUnpublish() {
   const ok = await withFeedback(
-    () => updateForm({ formId: formId.value, formName: res.value.trim() }),
-    '已重命名',
+    () => unpublishForm(formId.value),
+    '已取消发布',
   );
   if (ok) await load();
 }
@@ -815,32 +1001,245 @@ onMounted(() => {
             effect="plain"
             size="small"
           >
-            {{ detail?.published === 1 ? '已发布' : '草稿' }}
+            {{ statusLabel() }}
           </ElTag>
-          <button class="rename-btn" @click="renameForm">改名</button>
         </div>
       </div>
       <div class="header-actions">
         <span class="save-state" :class="{ dirty }">
           {{ dirty ? '● 有未保存修改' : '✓ 已保存' }}
         </span>
-        <ElButton size="small" @click="openModel">数据建模</ElButton>
         <ElButton size="small" @click="onSync">按字段同步</ElButton>
         <ElButton size="small" :loading="saving" @click="onSave">
-保存设计
-</ElButton>
+          保存设计
+        </ElButton>
         <ElButton
           v-if="has('online:form:publish')"
           size="small"
           type="success"
-          @click="openPublish"
+          @click="goStep(4)"
         >
           发布
         </ElButton>
       </div>
     </header>
 
-    <div class="designer-body">
+    <!-- 步骤条 -->
+    <div class="wizard-steps">
+      <ElSteps :active="currentStep - 1" align-center>
+        <ElStep title="基础信息" @click="goStep(1)" />
+        <ElStep title="数据模型" @click="goStep(2)" />
+        <ElStep title="页面设计" @click="goStep(3)" />
+        <ElStep title="权限与发布" @click="goStep(4)" />
+      </ElSteps>
+    </div>
+
+    <!-- Step1 基础信息 -->
+    <div v-show="currentStep === 1" class="wizard-panel">
+      <ElForm label-width="92px" class="wizard-form">
+        <ElFormItem label="表单名称" required>
+          <ElInput v-model="basicModel.formName" placeholder="如：客户管理" />
+        </ElFormItem>
+        <ElFormItem label="表单编码">
+          <ElInput v-model="basicModel.formCode" placeholder="留空自动生成" />
+        </ElFormItem>
+        <ElFormItem label="所属分类">
+          <ElSelect v-model="basicModel.categoryId" clearable class="w-full">
+            <ElOption label="未分类" value="" />
+            <ElOption
+              v-for="c in categories"
+              :key="c.categoryId"
+              :label="c.categoryName"
+              :value="c.categoryId"
+            />
+          </ElSelect>
+        </ElFormItem>
+        <ElFormItem label="图标">
+          <ElInput
+            v-model="basicModel.icon"
+            placeholder="图标标识，如 icon-user"
+          />
+        </ElFormItem>
+        <ElFormItem label="备注">
+          <ElInput v-model="basicModel.remark" :rows="3" type="textarea" />
+        </ElFormItem>
+        <ElFormItem>
+          <ElButton type="primary" :loading="basicSaving" @click="saveBasic">
+            保存基础信息
+          </ElButton>
+          <ElButton @click="goStep(2)">下一步：数据模型</ElButton>
+        </ElFormItem>
+      </ElForm>
+    </div>
+
+    <!-- Step2 数据模型 -->
+    <div v-show="currentStep === 2" class="wizard-panel">
+      <div class="model-toolbar">
+        <ElButton size="small" @click="openAddTable">＋ 添加物理表</ElButton>
+        <ElButton size="small" @click="openRelation">＋ 添加关系</ElButton>
+        <ElButton size="small" @click="loadSuggestions">智能推荐关系</ElButton>
+        <ElButton size="small" @click="openModel">完整建模视图</ElButton>
+        <span class="model-hint">字段策略决定同步生成的查询条件 / 列表列 / 表单控件。</span>
+      </div>
+
+      <div class="model-section-title">
+        已绑定表（{{ modelTables.length }}）
+      </div>
+      <ElSelect
+        v-if="modelTables.length"
+        v-model="modelTableSelected"
+        size="small"
+        class="model-table-select"
+        placeholder="选择表查看字段建模"
+      >
+        <ElOption
+          v-for="t in modelTables"
+          :key="t.tableModelId"
+          :label="t.tableName"
+          :value="t.tableModelId"
+        />
+      </ElSelect>
+      <div class="model-tables">
+        <div
+          v-for="table in modelTables"
+          :key="table.tableModelId"
+          class="model-table-card"
+        >
+          <div class="model-table-head">
+            <span class="model-table-name">{{ table.tableName }}</span>
+            <ElTag v-if="table.isMaster === 1" size="small" type="warning">
+              主表
+            </ElTag>
+            <span class="model-table-comment">{{ table.tableComment }}</span>
+            <span class="flex-1"></span>
+            <ElButton
+              v-if="table.isMaster !== 1"
+              link
+              type="danger"
+              size="small"
+              @click="onRemoveTable(table)"
+            >
+              移除
+            </ElButton>
+          </div>
+        </div>
+        <div v-if="!modelTables.length" class="panel-empty">
+          尚未绑定数据表，可点击「添加物理表」从数据源反射导入。
+        </div>
+      </div>
+
+      <div class="model-section-title">字段建模概览</div>
+      <ElTable :data="selectedModelColumns" border size="small">
+        <ElTableColumn label="字段" width="160">
+          <template #default="{ row }">
+            <span class="mono">{{ row.columnName }}</span>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="标题" min-width="160">
+          <template #default="{ row }">
+            <ElInput v-model="row.columnComment" size="small" />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="控件" width="120">
+          <template #default="{ row }">
+            <ElSelect v-model="row.widgetType" size="small">
+              <ElOption label="输入框" value="input" />
+              <ElOption label="文本域" value="textarea" />
+              <ElOption label="数字" value="number" />
+              <ElOption label="日期" value="date" />
+              <ElOption label="日期时间" value="datetime" />
+              <ElOption label="开关" value="switch" />
+              <ElOption label="下拉" value="select" />
+            </ElSelect>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="字典" width="140">
+          <template #default="{ row }">
+            <ElInput
+              v-model="row.dictCode"
+              size="small"
+              placeholder="dictCode"
+            />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="查询" width="62">
+          <template #default="{ row }">
+            <ElCheckbox
+              v-model="row.isQuery"
+              :true-value="1"
+              :false-value="0"
+            />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="列表" width="62">
+          <template #default="{ row }">
+            <ElCheckbox v-model="row.isList" :true-value="1" :false-value="0" />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="表单" width="62">
+          <template #default="{ row }">
+            <ElCheckbox v-model="row.isForm" :true-value="1" :false-value="0" />
+          </template>
+        </ElTableColumn>
+      </ElTable>
+      <div class="model-field-actions">
+        <ElButton type="primary" size="small" @click="saveModelFields">
+          保存字段并同步视图
+        </ElButton>
+      </div>
+
+      <div class="model-section-title">
+        关系边（{{ detail?.relations?.length || 0 }}）
+      </div>
+      <div class="model-relations">
+        <div v-if="(detail?.relations || []).length === 0" class="model-hint">
+          暂无关系，可「智能推荐关系」或手动建立。
+        </div>
+        <div
+          v-for="r in detail?.relations || []"
+          :key="r.edgeId"
+          class="relation-row"
+        >
+          <span>{{ r.fromTableId }}.{{ r.fromColumn }} → {{ r.toTableId }}.{{
+              r.toColumn
+            }}</span>
+          <ElTag size="small" type="info">{{ r.cardinality }}</ElTag>
+          <ElButton
+            link
+            type="danger"
+            size="small"
+            @click="removeRelation(r.edgeId)"
+          >
+            删除
+          </ElButton>
+        </div>
+      </div>
+
+      <template v-if="relationSuggestions.length">
+        <div class="model-section-title">推荐关系</div>
+        <div
+          v-for="s in relationSuggestions"
+          :key="`${s.fromTableId}.${s.fromColumn}`"
+          class="relation-row"
+        >
+          <span>{{ s.fromTableName }}.{{ s.fromColumn }} → {{ s.toTableName }}.{{
+              s.toColumn
+            }}</span>
+          <ElTag size="small" type="info">{{ s.cardinality }}</ElTag>
+          <ElButton
+            link
+            type="primary"
+            size="small"
+            @click="adoptSuggestion(s)"
+          >
+            采纳
+          </ElButton>
+        </div>
+      </template>
+    </div>
+
+    <!-- Step3 页面设计（原设计器主体） -->
+    <div v-show="currentStep === 3" class="designer-body">
       <!-- 最左图标栏 -->
       <nav class="rail">
         <button
@@ -1079,11 +1478,7 @@ onMounted(() => {
                     ×
                   </button>
                 </div>
-                <ElSelect
-                  v-model="chart.type"
-                  size="small"
-                  class="chart-field"
-                >
+                <ElSelect v-model="chart.type" size="small" class="chart-field">
                   <ElOption label="柱状图" value="bar" />
                   <ElOption label="折线图" value="line" />
                   <ElOption label="饼图" value="pie" />
@@ -1195,6 +1590,109 @@ onMounted(() => {
       </aside>
     </div>
 
+    <!-- Step4 权限与发布 -->
+    <div v-show="currentStep === 4" class="wizard-panel">
+      <div class="publish-status">
+        <ElTag
+          :type="detail?.published === 1 ? 'success' : 'info'"
+          effect="plain"
+        >
+          {{ statusLabel() }}
+        </ElTag>
+        <span v-if="detail?.published === 1" class="model-hint">
+          已发布，重新发布会更新菜单与按钮权限；取消发布后菜单停用。
+        </span>
+      </div>
+      <ElForm label-width="92px" class="wizard-form">
+        <ElFormItem label="菜单名称">
+          <ElInput v-model="publishModel.menuName" placeholder="菜单展示名称" />
+        </ElFormItem>
+        <ElFormItem label="上级目录">
+          <ElSelect
+            v-model="publishModel.menuParentId"
+            clearable
+            class="w-full"
+          >
+            <ElOption
+              v-for="m in menuOptions"
+              :key="m.id"
+              :label="m.name"
+              :value="m.id"
+            />
+          </ElSelect>
+        </ElFormItem>
+        <ElFormItem label="入口视图">
+          <ElSelect v-model="publishModel.entryViewId" class="w-full">
+            <ElOption
+              v-for="v in views"
+              :key="v.viewId"
+              :label="`${viewTypeLabel(v.viewType)} · ${v.viewName}`"
+              :value="v.viewId"
+            />
+          </ElSelect>
+        </ElFormItem>
+        <ElFormItem label="菜单图标">
+          <ElInput
+            v-model="publishModel.icon"
+            placeholder="图标标识，如 icon-user"
+          />
+        </ElFormItem>
+        <ElFormItem label="排序">
+          <ElInputNumber
+            v-model="publishModel.sortable"
+            :min="0"
+            :max="999"
+            class="w-full"
+          />
+        </ElFormItem>
+        <ElFormItem label="按钮动作">
+          <ElCheckboxGroup v-model="publishModel.actions">
+            <ElCheckbox
+              v-for="a in ACTION_OPTIONS"
+              :key="a.value"
+              :value="a.value"
+            >
+              {{ a.label }}
+            </ElCheckbox>
+          </ElCheckboxGroup>
+        </ElFormItem>
+        <ElFormItem label="授权角色">
+          <ElSelect
+            v-model="publishModel.roleIds"
+            multiple
+            clearable
+            filterable
+            class="w-full"
+            placeholder="可选；发布时追加授权给所选角色"
+          >
+            <ElOption
+              v-for="r in roles"
+              :key="r.id"
+              :label="r.name || r.code || r.id"
+              :value="r.id"
+            />
+          </ElSelect>
+        </ElFormItem>
+        <ElFormItem>
+          <ElButton
+            v-if="has('online:form:publish')"
+            type="success"
+            @click="submitPublish"
+          >
+            发布
+          </ElButton>
+          <ElButton
+            v-if="has('online:form:publish') && detail?.published === 1"
+            type="warning"
+            @click="onUnpublish"
+          >
+            取消发布
+          </ElButton>
+          <ElButton @click="goStep(3)">上一步：页面设计</ElButton>
+        </ElFormItem>
+      </ElForm>
+    </div>
+
     <!-- 建模抽屉 -->
     <ElDrawer v-model="modelVisible" title="数据建模" size="72%">
       <div class="model-toolbar">
@@ -1210,8 +1708,8 @@ onMounted(() => {
         <div class="model-table-head">
           <span class="model-table-name">{{ table.tableName }}</span>
           <ElTag v-if="table.isMaster === 1" size="small" type="warning">
-主表
-</ElTag>
+            主表
+          </ElTag>
           <span class="model-table-comment">{{ table.tableComment }}</span>
           <ElButton
             v-if="table.isMaster !== 1"
@@ -1232,13 +1730,13 @@ onMounted(() => {
         >
           <ElTableColumn label="字段" width="160">
             <template #default="{ row }">
-<span class="mono">{{ row.columnName }}</span>
-</template>
+              <span class="mono">{{ row.columnName }}</span>
+            </template>
           </ElTableColumn>
           <ElTableColumn label="标题" min-width="160">
             <template #default="{ row }">
-<ElInput v-model="row.columnComment" size="small" />
-</template>
+              <ElInput v-model="row.columnComment" size="small" />
+            </template>
           </ElTableColumn>
           <ElTableColumn label="控件" width="120">
             <template #default="{ row }">
@@ -1312,17 +1810,17 @@ onMounted(() => {
             type="danger"
             size="small"
             @click="removeRelation(r.edgeId)"
-            >
-删除
-</ElButton>
+          >
+            删除
+          </ElButton>
         </div>
       </div>
 
       <template #footer>
         <ElButton @click="modelVisible = false">关闭</ElButton>
         <ElButton type="primary" @click="saveModelFields">
-保存字段并同步视图
-</ElButton>
+          保存字段并同步视图
+        </ElButton>
       </template>
     </ElDrawer>
 
@@ -1402,38 +1900,6 @@ onMounted(() => {
       <template #footer>
         <ElButton @click="relationVisible = false">取消</ElButton>
         <ElButton type="primary" @click="submitRelation">保存</ElButton>
-      </template>
-    </ElDialog>
-
-    <ElDialog v-model="publishVisible" title="发布并绑定菜单" width="520px">
-      <ElForm label-width="90px">
-        <ElFormItem label="菜单名称">
-<ElInput v-model="publishFormModel.menuName" />
-</ElFormItem>
-        <ElFormItem label="上级目录">
-          <ElSelect v-model="publishFormModel.menuParentId" class="w-full">
-            <ElOption
-              v-for="m in menuOptions"
-              :key="m.id"
-              :label="m.name"
-              :value="m.id"
-            />
-          </ElSelect>
-        </ElFormItem>
-        <ElFormItem label="入口视图">
-          <ElSelect v-model="publishFormModel.entryViewId" class="w-full">
-            <ElOption
-              v-for="v in views"
-              :key="v.viewId"
-              :label="`${viewTypeLabel(v.viewType)} · ${v.viewName}`"
-              :value="v.viewId"
-            />
-          </ElSelect>
-        </ElFormItem>
-      </ElForm>
-      <template #footer>
-        <ElButton @click="publishVisible = false">取消</ElButton>
-        <ElButton type="primary" @click="submitPublish">发布</ElButton>
       </template>
     </ElDialog>
   </div>
@@ -2211,5 +2677,70 @@ onMounted(() => {
 
 .w-full {
   width: 100%;
+}
+
+.wizard-steps {
+  flex: none;
+  padding: 12px 16px 0;
+  background: #fff;
+  border-bottom: 1px solid #e4e7ed;
+}
+
+.wizard-steps :deep(.el-step__title) {
+  cursor: pointer;
+}
+
+.wizard-panel {
+  flex: 1;
+  min-height: 0;
+  padding: 20px 24px;
+  overflow: auto;
+  background: #f3f5f9;
+}
+
+.wizard-form {
+  max-width: 560px;
+  padding: 20px;
+  background: #fff;
+  border-radius: 8px;
+}
+
+.model-section-title {
+  margin: 16px 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #303133;
+}
+
+.model-tables {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.model-table-card {
+  padding: 10px 12px;
+  background: #fff;
+  border: 1px solid #ebeef5;
+  border-radius: 6px;
+}
+
+.model-table-select {
+  margin-top: 6px;
+}
+
+.model-field-actions {
+  margin: 10px 0 16px;
+}
+
+.publish-status {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 14px;
+}
+
+.flex-1 {
+  flex: 1;
 }
 </style>

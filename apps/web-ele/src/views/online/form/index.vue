@@ -34,9 +34,7 @@ import {
   cloneForm,
   createForm,
   deleteForm,
-  getFormDetail,
   listForms,
-  publishForm,
   unpublishForm,
   updateForm,
 } from '#/api/online/formCenter';
@@ -271,44 +269,41 @@ async function nextStep() {
     ElMessage.warning('请输入表单名称');
     return;
   }
-  if (!createFormModel.dblinkCode) {
-    ElMessage.warning('请选择数据源');
-    return;
-  }
-  if (await loadSchemaTables()) createStep.value = 1;
+  // 数据源/主表均可选：可稍后在向导第 2 步选择数据表
+  if (createFormModel.dblinkCode) await loadSchemaTables();
+  createStep.value = 1;
 }
 
 function toggleRelated(row: any) {
   if (row.tableName === masterTable.value) return;
   const idx = relatedTables.value.indexOf(row.tableName);
-  if (idx !== -1) relatedTables.value.splice(idx, 1);
-  else relatedTables.value.push(row.tableName);
+  if (idx === -1) {
+    relatedTables.value.push(row.tableName);
+  } else {
+    relatedTables.value.splice(idx, 1);
+  }
 }
 
 async function submitCreate() {
-  if (!masterTable.value) {
-    ElMessage.warning('请选择一张主表');
-    return;
-  }
   submitting.value = true;
   try {
     const detail = await createForm({
       categoryId: createFormModel.categoryId || undefined,
-      dblinkCode: createFormModel.dblinkCode,
+      dblinkCode: createFormModel.dblinkCode || undefined,
       formCode: createFormModel.formCode.trim() || undefined,
       formKind: createFormModel.formKind,
       formName: createFormModel.formName.trim(),
-      masterTable: masterTable.value,
+      masterTable: masterTable.value || undefined,
       relatedTables: relatedTables.value,
       remark: createFormModel.remark || undefined,
     });
     createVisible.value = false;
-    ElMessage.success('表单已创建，进入设计器');
+    ElMessage.success('表单已创建，进入数据模型');
     await loadForms();
     await loadCategories();
     router.push({
       path: '/online/form/design',
-      query: { formId: detail.formId },
+      query: { formId: detail.formId, step: '2' },
     });
   } finally {
     submitting.value = false;
@@ -317,9 +312,22 @@ async function submitCreate() {
 
 // ---------------- 行操作 ----------------
 function openDesign(row: any, mode?: string) {
+  // 未选主表（尚未建模）→ 向导第 2 步；否则进入第 3 步页面设计
+  const step = row.masterTable ? 3 : 2;
   router.push({
     path: '/online/form/design',
-    query: { formId: row.formId, ...(mode ? { mode } : {}) },
+    query: {
+      formId: row.formId,
+      step: String(step),
+      ...(mode ? { mode } : {}),
+    },
+  });
+}
+
+function openModeling(row: any) {
+  router.push({
+    path: '/online/model',
+    ...(row.datasourceId ? { query: { ds: row.datasourceId } } : {}),
   });
 }
 
@@ -363,17 +371,12 @@ async function submitEdit() {
   }
 }
 
-async function onPublish(row: any) {
-  const detail = await getFormDetail(row.formId).catch(() => null);
-  const entryViewId =
-    detail?.defaultViewId ||
-    detail?.views?.find((v) => v.viewType === 6)?.viewId ||
-    detail?.views?.find((v) => v.viewType === 1)?.viewId;
-  const ok = await withFeedback(
-    () => publishForm({ entryViewId, formId: row.formId }),
-    '已发布并绑定菜单',
-  );
-  if (ok) await loadForms();
+function onPublish(row: any) {
+  // 发布配置（菜单/入口视图/动作/角色）统一在向导第 4 步完成
+  router.push({
+    path: '/online/form/design',
+    query: { formId: row.formId, step: '4' },
+  });
 }
 
 async function onUnpublish(row: any) {
@@ -405,6 +408,18 @@ async function onDelete(row: any) {
 
 function kindLabel(kind?: number) {
   return { 1: '基础', 5: '统计', 10: '流程', 11: '工单' }[kind || 1] || '基础';
+}
+
+const STATUS_LABELS: Record<number, { label: string; type: any }> = {
+  0: { label: '草稿', type: 'info' },
+  1: { label: '已建模', type: 'primary' },
+  2: { label: '已设计', type: 'warning' },
+  3: { label: '已发布', type: 'success' },
+};
+
+function statusInfo(row: any) {
+  if (row.published === 1) return { label: '已发布', type: 'success' };
+  return STATUS_LABELS[Number(row.status)] || { label: '草稿', type: 'info' };
 }
 
 function viewTypeLabel(type: number) {
@@ -456,8 +471,8 @@ onMounted(async () => {
             @keyup.enter="submitCategory"
           />
           <ElButton size="small" type="primary" @click="submitCategory">
-存
-</ElButton>
+            存
+          </ElButton>
         </div>
         <div class="flex-1 overflow-auto">
           <ElTree
@@ -517,7 +532,9 @@ onMounted(async () => {
             @change="onSearch"
           >
             <ElOption label="草稿" :value="0" />
-            <ElOption label="已发布" :value="1" />
+            <ElOption label="已建模" :value="1" />
+            <ElOption label="已设计" :value="2" />
+            <ElOption label="已发布" :value="3" />
           </ElSelect>
           <ElButton @click="onSearch">查询</ElButton>
           <div class="flex-1"></div>
@@ -525,9 +542,9 @@ onMounted(async () => {
             v-if="has('online:form:add')"
             type="primary"
             @click="openCreate"
-            >
-新建表单
-</ElButton>
+          >
+            新建表单
+          </ElButton>
         </div>
 
         <ElTable
@@ -548,10 +565,8 @@ onMounted(async () => {
           </ElTableColumn>
           <ElTableColumn label="分类" width="110">
             <template #default="{ row }">
-{{
-              row.categoryName || '-'
-            }}
-</template>
+              {{ row.categoryName || '-' }}
+            </template>
           </ElTableColumn>
           <ElTableColumn label="主表" min-width="160">
             <template #default="{ row }">
@@ -578,41 +593,42 @@ onMounted(async () => {
           </ElTableColumn>
           <ElTableColumn label="状态" width="90">
             <template #default="{ row }">
-              <ElTag :type="row.status === 1 ? 'success' : 'info'" size="small">
-                {{ row.status === 1 ? '已发布' : '草稿' }}
+              <ElTag :type="statusInfo(row).type" size="small">
+                {{ statusInfo(row).label }}
               </ElTag>
             </template>
           </ElTableColumn>
           <ElTableColumn label="更新时间" width="150">
             <template #default="{ row }">
-{{
-              (row.updateTime || '').replace('T', ' ').slice(0, 16)
-            }}
-</template>
+              {{ (row.updateTime || '').replace('T', ' ').slice(0, 16) }}
+            </template>
           </ElTableColumn>
-          <ElTableColumn label="操作" fixed="right" width="260">
+          <ElTableColumn label="操作" fixed="right" width="300">
             <template #default="{ row }">
               <ElButton
                 link
                 type="primary"
                 size="small"
                 @click="openDesign(row)"
-                >
-设计
-</ElButton>
+              >
+                设计
+              </ElButton>
+              <ElButton link size="small" @click="openModeling(row)">
+                数据建模
+              </ElButton>
               <ElButton link size="small" @click="openDesign(row, 'preview')">
-预览
-</ElButton>
+                预览
+              </ElButton>
               <ElButton
                 v-if="has('online:form:update')"
                 link
                 size="small"
                 @click="openEdit(row)"
-                >
-编辑
-</ElButton>
+              >
+                编辑
+              </ElButton>
               <ElButton
-                v-if="has('online:form:publish') && row.status !== 1"
+                v-if="has('online:form:publish') && row.published !== 1"
                 link
                 type="success"
                 size="small"
@@ -621,7 +637,7 @@ onMounted(async () => {
                 发布
               </ElButton>
               <ElButton
-                v-if="has('online:form:publish') && row.status === 1"
+                v-if="has('online:form:publish') && row.published === 1"
                 link
                 type="warning"
                 size="small"
@@ -634,9 +650,9 @@ onMounted(async () => {
                 link
                 size="small"
                 @click="onClone(row)"
-                >
-复制
-</ElButton>
+              >
+                复制
+              </ElButton>
               <ElButton
                 v-if="has('online:form:delete')"
                 link
@@ -715,11 +731,12 @@ onMounted(async () => {
               <ElOption label="工单表单" :value="11" />
             </ElSelect>
           </ElFormItem>
-          <ElFormItem label="数据源" required>
+          <ElFormItem label="数据源">
             <ElSelect
               v-model="createFormModel.dblinkCode"
               class="w-full"
-              placeholder="选择数据源"
+              clearable
+              placeholder="可稍后在向导第 2 步选择数据表"
             >
               <ElOption
                 v-for="d in dblinks"
@@ -747,7 +764,16 @@ onMounted(async () => {
             clearable
             placeholder="搜索表名 / 表注释"
           />
-          <span class="text-xs text-gray-500">主表决定表单字段，关联表用于子表/选择弹窗</span>
+          <span class="text-xs text-gray-500">
+            主表决定表单字段，关联表用于子表/选择弹窗；可稍后在向导第 2
+            步选择数据表
+          </span>
+        </div>
+        <div
+          v-if="!createFormModel.dblinkCode"
+          class="mb-2 text-xs text-gray-500"
+        >
+          未选择数据源，可直接创建后在向导第 2 步绑定数据表。
         </div>
         <ElTable
           v-loading="tableLoading"
@@ -790,19 +816,19 @@ onMounted(async () => {
       <template #footer>
         <ElButton @click="createVisible = false">取消</ElButton>
         <ElButton v-if="createStep === 1" @click="createStep = 0">
-上一步
-</ElButton>
+          上一步
+        </ElButton>
         <ElButton v-if="createStep === 0" type="primary" @click="nextStep">
-下一步
-</ElButton>
+          下一步
+        </ElButton>
         <ElButton
           v-else
           type="primary"
           :loading="submitting"
           @click="submitCreate"
-          >
-创建并设计
-</ElButton>
+        >
+          创建并进入向导
+        </ElButton>
       </template>
     </ElDialog>
 

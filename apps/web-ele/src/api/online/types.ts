@@ -190,7 +190,7 @@ export interface OnlineFormSubmitReq {
   assigneeHints?: Record<string, unknown>;
   businessKey?: string;
   /** 物理表模式编辑态已存在记录的主键 */
-  pkValue?: string | number;
+  pkValue?: number | string;
 }
 
 export interface OnlineFormSubmitVO {
@@ -643,6 +643,14 @@ export interface FormSubTable {
   /** 从表行编辑弹窗表单 Id */
   dialogFormId?: string;
   columns: FormFieldModel[];
+  /** v6：关系类型 ONE_TO_MANY / MANY_TO_MANY（缺省 ONE_TO_MANY） */
+  relationType?: string;
+  /** v6：M:N 桥接表名（同时作为编辑保存时 subTables 的 key） */
+  bridgeTable?: string;
+  /** v6：桥接表中引用主表的列 */
+  bridgeFromCol?: string;
+  /** v6：桥接表中引用目标表的列 */
+  bridgeToCol?: string;
 }
 
 export interface FormRefSelect {
@@ -710,7 +718,40 @@ export interface FormRenderVo {
     formKind?: number;
   }>;
   runtimeBase: string;
+  /** v6：设计协议版本 1=v5 2=v6 */
+  protocolVersion?: number;
+  /** v6：当前视图可执行动作（view/add/edit/delete/export/import） */
+  actions?: string[];
+  /** v6：动作 → 按钮权限码（online:form:<pageCode>:<action>） */
+  permCodes?: Record<string, string>;
 }
+
+/** v6：在线表单发布请求（POST /online/form/publish） */
+export interface OnlineFormPublishV6Req {
+  /** 表单容器 Id（历史上字段名为 formId） */
+  formId: string;
+  menuParentId?: string;
+  menuName?: string;
+  icon?: string;
+  entryViewId?: string;
+  sortable?: number;
+  /** 需生成的按钮动作，缺省 [view,add,edit,delete,export] */
+  actions?: string[];
+  /** 可选：发布时追加授权给这些角色（只追加不覆盖） */
+  roleIds?: string[];
+}
+
+/** v6：在线表单发布结果 */
+export interface OnlineFormPublishV6Result {
+  menuId: string;
+  /** 生成的按钮权限码（online:form:<pageCode>:<action>） */
+  permCodes: string[];
+  /** 实际追加授权的角色 Id */
+  grantedRoles: string[];
+}
+
+/** v6：运行时多种子表保存载荷：key = 从表表名(1:N) 或 桥接表名(M:N) */
+export type RunSubTablePayload = Record<string, Array<Record<string, unknown>>>;
 
 /** 统计图表聚合结果（维度+指标） */
 export interface AggregateChart {
