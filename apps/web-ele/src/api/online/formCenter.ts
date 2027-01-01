@@ -285,7 +285,10 @@ export function syncFormViews(data: {
 export function publishForm(
   data: OnlineFormPublishV6Req,
 ): Promise<OnlineFormPublishV6Result> {
-  return requestClient.post('/online/form/publish', data);
+  // 发布需串行调用系统侧权限接口（建菜单+按钮+授权），耗时可能超过默认 10s 超时，单独放宽到 60s
+  return requestClient.post('/online/form/publish', data, {
+    timeout: 60_000,
+  });
 }
 
 export function unpublishForm(formId: string): Promise<unknown> {
