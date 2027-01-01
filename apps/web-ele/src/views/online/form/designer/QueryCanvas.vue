@@ -163,8 +163,9 @@ function dropReorder(key: string) {
   );
   const to = props.doc.widgetList.findIndex((w) => w.key === key);
   if (from === -1 || to === -1) return;
-  const item = props.doc.widgetList.splice(from, 1)[0];
-  props.doc.widgetList.splice(to, 0, item!);
+  const list = props.doc.widgetList;
+  const [item] = list.splice(from, 1);
+  if (item) list.splice(to, 0, item);
   draggedKey.value = '';
 }
 
@@ -446,10 +447,8 @@ function treeNodeClick(node: any) {
               {{ doc.filter.searchText }}
             </ElButton>
             <ElButton size="small" @click.stop="showTip">
-{{
-              doc.filter.resetText
-            }}
-</ElButton>
+              {{ doc.filter.resetText }}
+            </ElButton>
             <span class="filter-tip">运行期按 Enter 也可查询</span>
           </div>
         </div>
@@ -467,9 +466,7 @@ function treeNodeClick(node: any) {
               <span class="table-icon">▤</span>
               <span>数据列表</span>
               <span class="table-meta">
-                {{
-                  doc.table.columns.filter((c) => c.show !== false).length
-                }}
+                {{ doc.table.columns.filter((c) => c.show !== false).length }}
                 列 ·
                 {{
                   doc.table.paged ? `每页 ${doc.table.pageSize} 条` : '不分页'
@@ -490,15 +487,15 @@ function treeNodeClick(node: any) {
               <ElButton
                 v-if="doc.table.operationList.some((o) => o.type === 3)"
                 size="small"
-                >
-导出
-</ElButton>
+              >
+                导出
+              </ElButton>
               <ElButton
                 v-if="doc.table.operationList.some((o) => o.type === 10)"
                 size="small"
-                >
-批量删除
-</ElButton>
+              >
+                批量删除
+              </ElButton>
               <span v-if="!doc.table.operationList.length" class="ops-empty">操作按钮待配置</span>
               <button
                 class="column-add"
@@ -535,8 +532,16 @@ function treeNodeClick(node: any) {
                     }"
                     @click.stop="selectColumn(col)"
                   >
+                    <div v-if="col.groupTitle" class="col-group-title">
+                      {{ col.groupTitle }}
+                    </div>
                     <span>{{ col.label }}</span>
                     <span v-if="col.sortable" class="sort-mark">⇅</span>
+                    <span
+                      v-if="col.merge"
+                      class="merge-mark"
+                      title="相同值合并单元格"
+                      >⛶</span>
                     <span v-if="col.dictCode" class="dict-mark">▦</span>
                   </th>
                   <th class="action-col">操作</th>
@@ -589,8 +594,8 @@ function treeNodeClick(node: any) {
             <div v-if="!doc.table.columns.length" class="table-empty">
               <p>还没有列表列</p>
               <ElButton size="small" @click.stop="emit('addColumn', '')">
-从字段面板添加列
-</ElButton>
+                从字段面板添加列
+              </ElButton>
             </div>
           </div>
 
@@ -1036,10 +1041,18 @@ function treeNodeClick(node: any) {
 }
 
 .sort-mark,
-.dict-mark {
+.dict-mark,
+.merge-mark {
   margin-left: 3px;
   font-size: 10px;
   color: #a8abb2;
+}
+
+.col-group-title {
+  margin-bottom: 2px;
+  font-size: 10px;
+  font-weight: 400;
+  color: #909399;
 }
 
 .cell-preview {

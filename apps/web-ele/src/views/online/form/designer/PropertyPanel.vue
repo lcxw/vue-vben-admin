@@ -1397,6 +1397,17 @@ function removeTableOp(index: number) {
             <ElOption label="最小 MIN" value="min" />
           </ElSelect>
         </ElFormItem>
+        <ElFormItem label="列分组标题">
+          <ElInput
+            v-model="column.groupTitle"
+            clearable
+            placeholder="相邻同标题列在表头合并显示"
+          />
+        </ElFormItem>
+        <div class="switch-row">
+          <span>相同值合并单元格</span>
+          <ElSwitch v-model="column.merge" size="small" />
+        </div>
         <ElFormItem label="绑定字典">
           <ElSelect v-model="column.dictCode" clearable filterable>
             <ElOption

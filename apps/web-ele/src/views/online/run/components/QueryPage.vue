@@ -586,15 +586,61 @@ function gridCellClick(row: Record<string, any>, column: any) {
   if (col) onCellClick(row, col);
 }
 
-const gridOptions = computed<VxeTableGridOptions>(() => {
-  const table = designDoc.value.table;
-  const columns: any[] = [];
-  if (hasBatchDelete.value) columns.push({ type: 'checkbox', width: 44 });
-  if (table.showIndex) {
-    columns.push({ type: 'seq', title: '#', width: 52, align: 'center' });
+const hasMergeColumn = computed(() =>
+  visibleColumns.value.some((c) => c.merge === true),
+);
+
+/** 合并单元格取值：空值不参与合并，其余按运行期展示文本比较。 */
+function mergeCellValue(
+  row: Record<string, any>,
+  col: TableColumnDesign,
+): string {
+  const raw = row[col.field];
+  if (raw === undefined || raw === null || raw === '') return '';
+  return String(displayValue(row, col));
+}
+
+/** vxe spanMethod：对开启「相同值合并」的列，相邻行展示值相同则纵向合并。 */
+function onQuerySpanMethod({
+  column,
+  row,
+  visibleData,
+}: {
+  column?: { field?: string };
+  row: Record<string, any>;
+  visibleData?: Array<Record<string, any>>;
+}) {
+  const field = column?.field;
+  if (!field) return { colspan: 1, rowspan: 1 };
+  const col = visibleColumns.value.find((c) => c.field === field);
+  if (!col?.merge) return { colspan: 1, rowspan: 1 };
+  const value = mergeCellValue(row, col);
+  if (!value) return { colspan: 1, rowspan: 1 };
+  const list =
+    Array.isArray(visibleData) && visibleData.length > 0
+      ? visibleData
+      : rows.value;
+  const index = list.indexOf(row);
+  if (index === -1) return { colspan: 1, rowspan: 1 };
+  const prev = list[index - 1];
+  if (index > 0 && prev && mergeCellValue(prev, col) === value) {
+    return { colspan: 0, rowspan: 0 };
   }
-  visibleColumns.value.forEach((col, index) => {
-    columns.push({
+  let span = 1;
+  while (index + span < list.length) {
+    const next = list[index + span];
+    if (!next || mergeCellValue(next, col) !== value) break;
+    span += 1;
+  }
+  return { colspan: 1, rowspan: span };
+}
+
+/** 按列 groupTitle 将相邻同组列合并为多级表头，其余列保持单列。 */
+function buildQueryColumns() {
+  const table = designDoc.value.table;
+  const leaves = visibleColumns.value.map((col, index) => ({
+    design: col,
+    def: {
       field: col.field,
       title: col.label,
       width: col.width || undefined,
@@ -605,8 +651,45 @@ const gridOptions = computed<VxeTableGridOptions>(() => {
       treeNode: table.tree && index === 0,
       className: col.className || undefined,
       slots: { default: 'queryCell' },
-    });
-  });
+    },
+  }));
+  const grouped: any[] = [];
+  let i = 0;
+  while (i < leaves.length) {
+    const current = leaves[i];
+    if (!current) break;
+    const title = String(current.design.groupTitle || '').trim();
+    if (!title) {
+      grouped.push(current.def);
+      i += 1;
+      continue;
+    }
+    let j = i + 1;
+    while (j < leaves.length) {
+      const next = leaves[j];
+      if (!next || String(next.design.groupTitle || '').trim() !== title) {
+        break;
+      }
+      j += 1;
+    }
+    const children = leaves.slice(i, j).map((item) => item.def);
+    let fixed: string | undefined;
+    if (children.every((c) => c.fixed === 'left')) fixed = 'left';
+    else if (children.every((c) => c.fixed === 'right')) fixed = 'right';
+    grouped.push({ children, fixed, title });
+    i = j;
+  }
+  return grouped;
+}
+
+const gridOptions = computed<VxeTableGridOptions>(() => {
+  const table = designDoc.value.table;
+  const columns: any[] = [];
+  if (hasBatchDelete.value) columns.push({ type: 'checkbox', width: 44 });
+  if (table.showIndex) {
+    columns.push({ type: 'seq', title: '#', width: 52, align: 'center' });
+  }
+  columns.push(...buildQueryColumns());
   if (rowOperations.value.length > 0) {
     columns.push({
       title: '操作',
@@ -630,6 +713,7 @@ const gridOptions = computed<VxeTableGridOptions>(() => {
     showOverflow: false,
     size: 'small',
     sortConfig: { remote: false, trigger: 'cell' },
+    spanMethod: hasMergeColumn.value ? onQuerySpanMethod : undefined,
     stripe: table.stripe,
     toolbarConfig: { enabled: false },
     treeConfig: treeConfig.value,

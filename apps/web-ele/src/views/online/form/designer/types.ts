@@ -439,6 +439,10 @@ export interface TableColumnDesign {
   autoFillJson?: string;
   /** 表尾统计方式：'' 不统计 / sum 求和 / avg 平均 / count 计数 / max 最大 / min 最小 */
   statType?: '' | 'avg' | 'count' | 'max' | 'min' | 'sum';
+  /** 列分组标题：相邻且分组标题相同的列在运行时表头合并为多级表头 */
+  groupTitle?: string;
+  /** 相同值合并：运行时对相邻且展示值相同的行纵向合并单元格 */
+  merge?: boolean;
 }
 
 export interface TableDesign {
@@ -1162,6 +1166,8 @@ function normalizeColumn(c: FormFieldModel, index: number): TableColumnDesign {
     )
       ? (c.statType as any as TableColumnDesign['statType'])
       : '',
+    groupTitle: typeof c.groupTitle === 'string' ? c.groupTitle : '',
+    merge: c.merge === true,
   };
 }
 
@@ -1201,6 +1207,8 @@ export function columnFromField(
     className: '',
     styleConfig: {},
     events: [],
+    groupTitle: '',
+    merge: false,
   };
 }
 
@@ -1438,6 +1446,8 @@ function columnJson(c: TableColumnDesign) {
     isList: true,
     showOrder: 0,
     statType: c.statType || undefined,
+    groupTitle: c.groupTitle?.trim() || undefined,
+    merge: c.merge === true || undefined,
     autoFill: c.autoFill || undefined,
     autoFillJson: c.autoFillJson || undefined,
   };

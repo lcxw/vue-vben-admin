@@ -378,6 +378,10 @@ export interface FormFieldModel {
   variableName?: string;
   /** 表尾统计方式：'' 不统计 / sum / avg / count / max / min（列表列配置） */
   statType?: string;
+  /** 列分组标题：相邻同标题列运行时合并为多级表头 */
+  groupTitle?: string;
+  /** 相同值合并单元格：运行时对相邻同值行纵向合并 */
+  merge?: boolean;
 }
 
 /** 查询条件区配置 */
