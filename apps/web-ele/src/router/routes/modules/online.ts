@@ -36,13 +36,6 @@ const routes: RouteRecordRaw[] = [
         path: 'model',
         component: () => import('#/views/online/model/index.vue'),
       },
-      /** form-create 字段渲染 PoC（静态路由，仅验证效果） */
-      {
-        meta: { icon: 'lucide:flask-conical', title: 'FormCreate PoC' },
-        name: 'OnlineFormCreatePoc',
-        path: 'poc/form-create',
-        component: () => import('#/views/online/poc/FormCreatePoc.vue'),
-      },
       {
         meta: { icon: 'lucide:book', hideInMenu: true, title: '在线字典' },
         name: 'OnlineDict',
