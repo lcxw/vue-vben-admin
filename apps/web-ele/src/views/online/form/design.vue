@@ -27,7 +27,6 @@ import type {
   FormWidgetEvent,
   OnlineDictVO,
 } from '#/api/online/types';
-import { autoFillLabel, ONLINE_WIDGET_TYPES } from '#/api/online/types';
 
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -66,6 +65,7 @@ import {
   updateForm,
 } from '#/api/online/formCenter';
 import { getCategoryTree, getSchemaTables } from '#/api/online/modeling';
+import { autoFillLabel, ONLINE_WIDGET_TYPES } from '#/api/online/types';
 
 import {
   confirmAction,
@@ -81,7 +81,11 @@ import {
   buildWidgetJson,
   columnFromField,
   defaultFilterForWidget,
+  findChildList,
+  findWidgetRecursive,
+  isContainerKind,
   normalizeDoc,
+  removeWidgetRecursive,
   uid,
   WIDGET_CATALOG,
   widgetFromColumn,
@@ -262,14 +266,14 @@ async function adoptSuggestion(s: RelationSuggestion) {
 
 // ---------------- Step4 发布 ----------------
 
-const publishResult = ref<{
+const publishResult = ref<null | {
   pageId?: string;
   pageCode?: string;
   pageName?: string;
   published?: number;
   status?: number;
   queryViewId?: string;
-} | null>(null);
+}>(null);
 
 function loadPublishDefaults() {
   publishResult.value = null;
@@ -362,6 +366,8 @@ const widgetGroups = computed(() => {
   WIDGET_CATALOG.forEach((item) => {
     if (isQueryView.value && item.group === '编辑控件') return;
     if (!isQueryView.value && item.group === '查询条件') return;
+    // 查询视图不展示布局容器 / 展示组件
+    if (isQueryView.value && item.layout) return;
     const list = groups[item.group] || (groups[item.group] = []);
     if (!list.some((x) => x.kind === item.kind)) list.push(item);
   });
@@ -370,7 +376,7 @@ const widgetGroups = computed(() => {
 
 const selectedWidget = computed(() =>
   selection.value.kind === 'condition'
-    ? doc.value?.widgetList.find((w) => w.key === selection.value.key)
+    ? findWidgetRecursive(doc.value?.widgetList ?? [], selection.value.key)
     : undefined,
 );
 const selectedColumn = computed(() =>
@@ -403,13 +409,25 @@ const eventList = computed<FormWidgetEvent[]>(() => {
 const eventCount = computed(
   () => eventList.value.filter((e) => e.enabled !== false && e.script).length,
 );
-const conditionCount = computed(() => doc.value?.widgetList.length || 0);
+/** 递归展开全部设计节点（含容器），用于计数/脚本统计。 */
+const allWidgets = computed<DesignWidget[]>(() => {
+  const walk = (nodes: DesignWidget[]): DesignWidget[] => {
+    const out: DesignWidget[] = [];
+    nodes.forEach((w) => {
+      out.push(w);
+      if (w.children?.length) out.push(...walk(w.children));
+    });
+    return out;
+  };
+  return walk(doc.value?.widgetList ?? []);
+});
+const conditionCount = computed(() => allWidgets.value.length);
 const columnCount = computed(
   () => doc.value?.table.columns.filter((c) => c.show !== false).length || 0,
 );
 const scriptWidgetCount = computed(
   () =>
-    doc.value?.widgetList.filter((w) =>
+    allWidgets.value.filter((w) =>
       w.events?.some((e) => e.enabled !== false && e.script),
     ).length || 0,
 );
@@ -426,7 +444,7 @@ const selectionTitle = computed(() => {
 
 function loadMissingDicts() {
   const codes = new Set<string>();
-  doc.value?.widgetList.forEach((w) => {
+  allWidgets.value.forEach((w) => {
     if (w.dictCode) codes.add(w.dictCode);
   });
   doc.value?.table.columns.forEach((c) => {
@@ -578,9 +596,74 @@ function onCanvasSelect(kind: string, key?: string) {
   rightVisible.value = true;
 }
 
+/**
+ * 解析新增控件应落入的父级容器：
+ * 显式 parentKey 优先；其次当前选中节点，若选中的是容器则落入其 children，否则落顶层。
+ */
+function resolveTargetParent(parentKey?: string): DesignWidget[] | undefined {
+  const formDoc = doc.value;
+  if (!formDoc) return undefined;
+  const key = parentKey ?? selection.value.key;
+  if (!key) return undefined;
+  const hit = findChildList(formDoc.widgetList, key);
+  if (hit && isContainerKind(hit.child.widgetType)) {
+    // Tabs 直接作为落点时，默认落到第一个页签面板内，避免把字段放到页签数组里。
+    if (hit.child.widgetType === 'tabs') {
+      const panels = (hit.child.children ??= []);
+      if (panels.length === 0) panels.push(createTabPanel('页签1'));
+      const first = panels[0];
+      if (first) {
+        first.children ??= [];
+        return first.children;
+      }
+      return undefined;
+    }
+    if (!hit.child.children) hit.child.children = [];
+    return hit.child.children;
+  }
+  return undefined;
+}
+
+function createTabPanel(label: string): DesignWidget {
+  return {
+    key: uid('tab'),
+    field: '',
+    column: '',
+    label,
+    widgetType: 'block',
+    filterType: 1,
+    visible: true,
+    advanced: false,
+    span: 24,
+    itemWidth: 0,
+    defaultValue: undefined,
+    placeholder: '',
+    required: false,
+    dictCode: '',
+    dictMultiple: false,
+    props: {},
+    events: [],
+    styleConfig: {},
+    options: [],
+    children: [],
+  };
+}
+
+function addTabPanel(key: string) {
+  if (!doc.value) return;
+  const hit = findChildList(doc.value.widgetList, key);
+  if (!hit || hit.child.widgetType !== 'tabs') return;
+  const panels = (hit.child.children ??= []);
+  const panel = createTabPanel(`页签${panels.length + 1}`);
+  panels.push(panel);
+  selection.value = { kind: 'condition', key: panel.key };
+  activeTab.value = 'property';
+}
+
 function addWidgetFromField(
   field: string,
   target: 'column' | 'condition' = 'condition',
+  parentKey?: string,
 ) {
   const model = fieldColumns.value.find(
     (f) => f.fieldKey === field || f.column === field,
@@ -599,33 +682,32 @@ function addWidgetFromField(
     activeTab.value = 'property';
     return;
   }
-  const existing = doc.value.widgetList.find((w) => w.field === field);
+  const existing = allWidgets.value.find((w) => w.field === field);
   if (existing) {
     selection.value = { kind: 'condition', key: existing.key };
     activeTab.value = 'property';
     return;
   }
-  const widget = widgetFromColumn(
-    model,
-    doc.value.widgetList.length,
-    fieldsMap(),
-  );
-  doc.value.widgetList.push(widget);
+  const parent = resolveTargetParent(parentKey);
+  const list = parent ?? doc.value.widgetList;
+  const widget = widgetFromColumn(model, list.length, fieldsMap());
+  list.push(widget);
   selection.value = { kind: 'condition', key: widget.key };
   activeTab.value = 'property';
 }
 
-function addWidgetKind(kind: string) {
+function addWidgetKind(kind: string, parentKey?: string) {
   if (!doc.value) return;
   const def = WIDGET_CATALOG.find((item) => item.kind === kind);
   const label = def?.label || '新控件';
+  const kindTyped = kind as WidgetKind;
   const widget: DesignWidget = {
     key: uid(kind),
     field: '',
     column: '',
     label,
-    widgetType: kind as WidgetKind,
-    filterType: defaultFilterForWidget(kind as WidgetKind),
+    widgetType: kindTyped,
+    filterType: defaultFilterForWidget(kindTyped),
     visible: true,
     advanced: false,
     span: 12,
@@ -640,7 +722,22 @@ function addWidgetKind(kind: string) {
     styleConfig: {},
     options: [],
   };
-  doc.value.widgetList.push(widget);
+  if (isContainerKind(kindTyped)) {
+    widget.children = [];
+    if (kindTyped === 'tabs') {
+      widget.children = [createTabPanel('页签1')];
+      widget.span = 24;
+    } else if (kindTyped === 'title') {
+      widget.props = { showBar: true, fontSize: 14 };
+    } else if (kindTyped === 'card') {
+      widget.props = { bordered: true, shadow: 'never' };
+      widget.span = 24;
+    } else if (kindTyped === 'block') {
+      widget.span = 24;
+    }
+  }
+  const parent = resolveTargetParent(parentKey);
+  (parent ?? doc.value.widgetList).push(widget);
   selection.value = { kind: 'condition', key: widget.key };
   activeTab.value = 'property';
 }
@@ -675,8 +772,7 @@ function addColumnGeneric() {
 
 function removeCondition(key: string) {
   if (!doc.value) return;
-  const index = doc.value.widgetList.findIndex((w) => w.key === key);
-  if (index !== -1) doc.value.widgetList.splice(index, 1);
+  removeWidgetRecursive(doc.value.widgetList, key);
   if (selection.value.key === key) selection.value = { kind: 'form' };
 }
 
@@ -691,26 +787,34 @@ function moveCondition(key: string, delta: number) {
 
 function duplicateCondition(key: string) {
   if (!doc.value) return;
-  const widget = doc.value.widgetList.find((w) => w.key === key);
-  if (!widget) return;
-  const copy: DesignWidget = JSON.parse(JSON.stringify(widget));
-  copy.key = uid('copy');
-  copy.label = `${widget.label} 副本`;
-  const index = doc.value.widgetList.indexOf(widget);
-  doc.value.widgetList.splice(index + 1, 0, copy);
+  const hit = findChildList(doc.value.widgetList, key);
+  if (!hit) return;
+  const copy: DesignWidget = JSON.parse(JSON.stringify(hit.child));
+  const rewriteKeys = (node: DesignWidget) => {
+    node.key = uid(node.widgetType || 'w');
+    for (const child of node.children ?? []) rewriteKeys(child);
+  };
+  rewriteKeys(copy);
+  copy.label = `${hit.child.label} 副本`;
+  const index = hit.list.indexOf(hit.child);
+  hit.list.splice(index + 1, 0, copy);
   selection.value = { kind: 'condition', key: copy.key };
 }
 
-function onEditDropField(field: string) {
-  onDropField(field, 'condition');
+function onEditDropField(field: string, parentKey?: string) {
+  onDropField(field, 'condition', parentKey);
 }
 
-function onDropField(field: string, target: 'column' | 'condition') {
-  addWidgetFromField(field, target);
+function onDropField(
+  field: string,
+  target: 'column' | 'condition',
+  parentKey?: string,
+) {
+  addWidgetFromField(field, target, parentKey);
 }
 
-function onAddWidget(kind: string) {
-  addWidgetKind(kind);
+function onAddWidget(kind: string, parentKey?: string) {
+  addWidgetKind(kind, parentKey);
 }
 
 function onFieldDragStart(event: DragEvent, field: string) {
@@ -1415,8 +1519,11 @@ onMounted(() => {
             :doc="doc"
             :selected-key="selectedKey"
             :selected-kind="selection.kind"
-            @add-widget="addWidgetKind"
+            @add-tab="addTabPanel"
+            @add-widget="onAddWidget"
             @drop-field="onEditDropField"
+            @duplicate-widget="duplicateCondition"
+            @remove-widget="removeCondition"
             @select="onCanvasSelect"
           />
 
@@ -1592,7 +1699,9 @@ onMounted(() => {
           v-if="detail?.published === 1 || publishResult?.published === 1"
           class="publish-guide"
         >
-          发布成功。请前往 系统管理 → 菜单管理 新建类型为「在线表单」的菜单并关联本表单，再到 系统管理 → 角色管理 → 分配权限 为角色授权，用户才能看到入口。
+          发布成功。请前往 系统管理 → 菜单管理
+          新建类型为「在线表单」的菜单并关联本表单，再到 系统管理 → 角色管理 →
+          分配权限 为角色授权，用户才能看到入口。
         </div>
 
         <div class="publish-actions">

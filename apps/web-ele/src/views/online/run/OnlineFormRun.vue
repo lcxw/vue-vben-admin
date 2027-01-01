@@ -1,6 +1,8 @@
 <script lang="ts" setup>
 import type { FormInstance } from 'element-plus';
 
+import type { RuntimeHelpers } from './components/FormRuntimeNode.vue';
+
 import type { FlowEntryVO } from '#/api/flow';
 /**
  * 在线表单运行时（唯一渲染组件，对应橙单 OnlinePageRender）。
@@ -48,33 +50,37 @@ import {
 import { getStartableFlowList } from '#/api/flow';
 import {
   aggregateOnlineForm,
+  getCurrentUser,
   renderFormRuntime,
   runDelete,
   runDetail,
+  runLookup,
   runQuery,
   runSave,
+  runUserLookup,
   submitOnlineForm,
 } from '#/api/online';
 
 import { confirmAction } from '../../system/shared/helpers';
 import RunWidget from '../form/designer/RunWidget.vue';
+import type { RefMeta } from './meta';
 import {
   evalEventFlag,
   fireEvent,
   styleToObject,
 } from '../form/designer/script';
+import { isContainerKind } from '../form/designer/types';
+import FormRuntimeNode from './components/FormRuntimeNode.vue';
 import QueryPage from './components/QueryPage.vue';
-import OnlineChart from './OnlineChart.vue';
-import { canAction, filterOperations } from './perm';
-import { getCurrentUser, runLookup, runUserLookup } from '#/api/online';
 import {
   autoFillJsonOf,
   autoFillOf,
   joinLabels,
   resolveRefMeta,
   splitCsv,
-  type RefMeta,
 } from './meta';
+import OnlineChart from './OnlineChart.vue';
+import { canAction, filterOperations } from './perm';
 
 // formId 支持 props 或路由 query（菜单/设计器两用）
 const props = withDefaults(
@@ -191,10 +197,28 @@ const listFields = computed<FormFieldModel[]>(() =>
     ? render.value.design.tableWidget.tableColumnList
     : (render.value?.design?.widgetList ?? []).filter((f) => f.isList),
 );
+/** 递归展平字段（容器节点本身剔除，容器内字段参与回填/校验/保存）。 */
+function flattenRuntimeWidgets(list: FormFieldModel[]): FormFieldModel[] {
+  const out: FormFieldModel[] = [];
+  const walk = (nodes: FormFieldModel[]) => {
+    for (const n of nodes) {
+      if (isContainerKind(n.widgetType)) {
+        if (n.childWidgetList?.length) walk(n.childWidgetList);
+      } else if (n.widgetType !== 'divider') {
+        out.push(n);
+      }
+    }
+  };
+  walk(list);
+  return out;
+}
+
+/** 渲染用根节点（保留容器层级，模板递归渲染）。 */
+const rootWidgets = computed<FormFieldModel[]>(
+  () => render.value?.design?.widgetList ?? [],
+);
 const formFields = computed<FormFieldModel[]>(() =>
-  (render.value?.design?.widgetList ?? []).filter(
-    (f) => f.widgetType !== 'divider',
-  ),
+  flattenRuntimeWidgets(rootWidgets.value),
 );
 const rowOperations = computed<FormOperation[]>(() =>
   filterOperations(
@@ -240,9 +264,8 @@ function metaOf(field: FormFieldModel): RefMeta {
 
 /** 申请人部门字段列（autoFill=APPLICANT_DEPT）。 */
 function applicantDeptCol(): string | undefined {
-  return formFields.value.find(
-    (f) => autoFillOf(f) === 'APPLICANT_DEPT',
-  )?.fieldKey;
+  return formFields.value.find((f) => autoFillOf(f) === 'APPLICANT_DEPT')
+    ?.fieldKey;
 }
 
 /** 加载当前登录用户摘要；接口失败时退化为空对象，不阻塞页面。 */
@@ -269,7 +292,8 @@ function autoCodeHint(field: FormFieldModel): string {
   const rule = autoFillJsonOf(field);
   const prefix = rule.prefix ?? '';
   const dateFormat = rule.dateFormat || 'yyyyMMdd';
-  const seq = Number(rule.seqLength) > 0 ? '0'.repeat(Number(rule.seqLength)) : '序号';
+  const seq =
+    Number(rule.seqLength) > 0 ? '0'.repeat(Number(rule.seqLength)) : '序号';
   const sep = rule.separator ?? '-';
   return `保存后自动生成（${[prefix, dateFormat, seq].filter(Boolean).join(sep)}）`;
 }
@@ -320,16 +344,22 @@ function applyAutoFillDefaults(isNew: boolean) {
         break;
       }
       case 'CURRENT_TIME': {
-        if (isNew && (editData.value[col] === undefined || editData.value[col] === '')) {
-          const isDateTime = String(field.widgetType || '').includes('datetime');
+        if (
+          isNew &&
+          (editData.value[col] === undefined || editData.value[col] === '')
+        ) {
+          const isDateTime = String(field.widgetType || '').includes(
+            'datetime',
+          );
           editData.value[col] = dayjs().format(
             isDateTime ? 'YYYY-MM-DD HH:mm:ss' : 'YYYY-MM-DD',
           );
         }
         break;
       }
-      default:
+      default: {
         break;
+      }
     }
   }
 }
@@ -359,31 +389,36 @@ function syncApplicantDept(applicantUserId: string | undefined) {
  */
 async function fallbackResolveLabels(fields: FormFieldModel[]) {
   const refs = fields.filter((f) =>
-    ['refSelect', 'refMulti', 'refTree'].includes(String(f.widgetType)),
+    ['refMulti', 'refSelect', 'refTree'].includes(String(f.widgetType)),
   );
   const userFields = fields.filter((f) =>
-    ['userSelect', 'deptSelect'].includes(String(f.widgetType)),
+    ['deptSelect', 'userSelect'].includes(String(f.widgetType)),
   );
 
   for (const field of refs) {
     const col = fieldCol(field);
     const ids = splitCsv(editData.value[col]);
-    if (!ids.length || fieldLabelMap.value[col]) continue;
+    if (ids.length === 0 || fieldLabelMap.value[col]) continue;
     const meta = metaOf(field);
     if (!meta.tableName && !meta.tableModelId) continue;
     try {
       const res = await runLookup({
-        formId: render.value!.formId,
+        formId: render.value?.formId || '',
         tableName: meta.tableName,
         tableModelId: meta.tableModelId,
         ids,
       });
       const byId = new Map(
-        (res.rows ?? []).map((r) => [String(r.id ?? r[meta.pkColumn ?? '']), r]),
+        (res.rows ?? []).map((r) => [
+          String(r.id ?? r[meta.pkColumn ?? '']),
+          r,
+        ]),
       );
       const labels = ids.map((id) => {
         const row = byId.get(id);
-        return row ? joinLabels([row._label ?? row[meta.labelColumn ?? '']]) : id;
+        return row
+          ? joinLabels([row._label ?? row[meta.labelColumn ?? '']])
+          : id;
       });
       fieldLabelMap.value[col] = joinLabels(labels);
     } catch {
@@ -396,7 +431,9 @@ async function fallbackResolveLabels(fields: FormFieldModel[]) {
     const userId = editData.value[col];
     if (!userId || fieldLabelMap.value[col]) continue;
     try {
-      const res = await runUserLookup({ formId: render.value!.formId });
+      const res = await runUserLookup({
+        formId: render.value?.formId || '',
+      });
       const hit = (res ?? []).find((u) => String(u.userId) === String(userId));
       if (hit) {
         userCache.value.set(String(hit.userId), hit);
@@ -510,10 +547,10 @@ function editFieldVisible(field: FormFieldModel) {
 
 /** 自动填充只读字段（创建人/创建部门/申请人部门/自动编码）不走可编辑控件。 */
 const READONLY_AUTOFILL = new Set([
-  'CREATE_BY',
-  'CREATE_DEPT',
   'APPLICANT_DEPT',
   'AUTO_CODE',
+  'CREATE_BY',
+  'CREATE_DEPT',
 ]);
 function isAutoFillReadonly(field: FormFieldModel): boolean {
   const kind = autoFillOf(field);
@@ -534,11 +571,11 @@ function autoFillDisplay(field: FormFieldModel): string {
 
 /** 旧协议一对一/多对一关联（v7 新控件 refSelect/refMulti/refTree/userSelect 不走该分支）。 */
 const LEGACY_EXCLUDE = new Set([
+  'deptSelect',
   'refMulti',
   'refSelect',
   'refTree',
   'userSelect',
-  'deptSelect',
 ]);
 function legacyRefFor(field: FormFieldModel): FormRefSelect | undefined {
   if (LEGACY_EXCLUDE.has(String(field.widgetType))) return undefined;
@@ -558,6 +595,7 @@ function editFieldDisabled(field: FormFieldModel) {
 function onEditFieldChange(field: FormFieldModel, value: any, extra?: any) {
   const col = fieldCol(field);
   const oldValue = editData.value[col];
+  if (col) editData.value[col] = value;
   fireEvent(
     field.events,
     'change',
@@ -577,13 +615,30 @@ function onEditFieldEvent(field: FormFieldModel, eventType: string) {
   fireEvent(
     field.events,
     eventType,
-    editScope({ value: editData.value[fieldCol(field)], field: fieldCol(field) }),
+    editScope({
+      value: editData.value[fieldCol(field)],
+      field: fieldCol(field),
+    }),
   );
 }
 
-const visibleFormFields = computed(() =>
-  formFields.value.filter((f) => editFieldVisible(f)),
-);
+/** 递归节点注入的字段解析助手，规则与原平铺字段一致。 */
+const helpers: RuntimeHelpers = {
+  optionsOf,
+  metaOf,
+  visible: (f) => editFieldVisible(f),
+  disabled: (f) => editFieldDisabled(f),
+  readonlyAutofill: (f) => isAutoFillReadonly(f),
+  autoFillText: (f) => autoFillDisplay(f),
+  legacyRef: (f) => legacyRefFor(f),
+  valueOf: (f) => editData.value[fieldCol(f)],
+  displayLabel: (f) =>
+    isDetail.value
+      ? String(labelOf(editData.value, f) ?? '')
+      : (fieldLabelMap.value[fieldCol(f)] ??
+        refLabelMap.value[fieldCol(f)] ??
+        ''),
+};
 
 async function load() {
   if (!effectiveFormId.value) return;
@@ -688,7 +743,9 @@ async function onOperation(op: FormOperation, row?: Record<string, unknown>) {
       // 表单操作（详情等）：跳目标表单带行主键；设计器默认按钮未绑定 formId 时按页面 detail 角色表单兜底
       const detailFormId = await resolveDetailFormId(op.formId);
       if (!detailFormId) {
-        ElMessage.warning('未配置详情表单，请在设计器中为「详情」操作指定目标表单');
+        ElMessage.warning(
+          '未配置详情表单，请在设计器中为「详情」操作指定目标表单',
+        );
         break;
       }
       await router.push({
@@ -903,10 +960,7 @@ async function loadForEdit() {
       fieldLabelMap.value = Object.fromEntries(
         Object.entries(labels).map(([k, v]) => [k, String(v ?? '')]),
       );
-      normalizePickerDates(
-        editData.value,
-        render.value?.design?.widgetList ?? [],
-      );
+      normalizePickerDates(editData.value, formFields.value);
       editPk.value = pk;
       await loadRefLabels();
       await fallbackResolveLabels(formFields.value);
@@ -926,11 +980,7 @@ async function loadForEdit() {
     editData.value = {};
     fieldLabelMap.value = {};
     applyAutoFillDefaults(true);
-    fireEvent(
-      render.value?.design?.formEventList,
-      'afterCreate',
-      editScope(),
-    );
+    fireEvent(render.value?.design?.formEventList, 'afterCreate', editScope());
     if (isDetail.value) ElMessage.warning('请从列表页点击「详情」进入');
   }
 }
@@ -1006,9 +1056,7 @@ function openSubDialog(sub: FormSubTable, row?: Record<string, unknown>) {
   }
   dlgSub.value = sub;
   dlgPk.value = row ? (row.id ?? row._dataId ?? null) : null;
-  dlgData.value = row
-    ? { ...row }
-    : { [sub.fkColumn]: editPk.value ?? '' };
+  dlgData.value = row ? { ...row } : { [sub.fkColumn]: editPk.value ?? '' };
   normalizePickerDates(dlgData.value, sub.columns ?? []);
   const rowLabels = (row?._labels ?? {}) as Record<string, unknown>;
   dlgLabelMap.value = Object.fromEntries(
@@ -1025,7 +1073,7 @@ function onSubFieldChange(field: FormFieldModel, value: any, extra?: any) {
   if (col && label !== undefined) {
     dlgLabelMap.value = { ...dlgLabelMap.value, [col]: String(label ?? '') };
     dlgData.value._labels = {
-      ...(dlgData.value._labels ?? {}),
+      ...dlgData.value._labels,
       [col]: String(label ?? ''),
     };
   }
@@ -1159,11 +1207,7 @@ async function onSaveEdit() {
       pkValue: editPk.value,
       ...(subTables ? { subTables } : {}),
     } as Parameters<typeof runSave>[0]);
-    fireEvent(
-      render.value?.design?.formEventList,
-      'afterSave',
-      editScope(),
-    );
+    fireEvent(render.value?.design?.formEventList, 'afterSave', editScope());
     // 新增主表后：留在本页进入"编辑模式"，从表 Tabs 变为可维护（先主后从）
     if (!editPk.value && returnedPk) {
       editPk.value = returnedPk;
@@ -1276,67 +1320,21 @@ onMounted(load);
             :style="styleToObject(render.design.formStyle)"
             v-loading="detailLoading"
           >
-            <ElFormItem
-              v-for="f in visibleFormFields"
-              :key="f.fieldKey ?? ''"
-              :label="f.label"
-              :label-width="
-                f.styleConfig?.labelWidth
-                  ? `${f.styleConfig.labelWidth}px`
-                  : undefined
-              "
-              :required="f.required"
-              :style="styleToObject(f.styleConfig)"
-            >
-              <!-- 自动填充只读字段：创建人/创建部门/申请人部门/自动编码 -->
-              <ElInput
-                v-if="isAutoFillReadonly(f)"
-                :model-value="autoFillDisplay(f)"
-                readonly
-                disabled
-              />
-              <!-- 旧协议关联选择组件（一对一/多对一，render 自动推导） -->
-              <div v-else-if="legacyRefFor(f)" class="fr-ref-select">
-                <ElInput
-                  :model-value="
-                    refLabelMap[f.fieldKey ?? ''] ??
-                    String(editData[f.fieldKey ?? ''] ?? '')
-                  "
-                  :placeholder="`点击选择${legacyRefFor(f)?.refTitle ?? ''}`"
-                  readonly
-                />
-                <ElButton
-                  size="small"
-                  type="primary"
-                  plain
-                  @click="openPickDialog(legacyRefFor(f)!)"
-                >
-                  选择
-                </ElButton>
-                <ElButton
-                  v-if="editData[f.fieldKey ?? '']"
-                  size="small"
-                  @click="clearRef(legacyRefFor(f)!)"
-                >
-                  清空
-                </ElButton>
-              </div>
-              <RunWidget
-                v-else
-                v-model="editData[fieldCol(f)]"
-                :disabled="editFieldDisabled(f)"
-                :options="optionsOf(f)"
-                :widget="f"
-                :meta="metaOf(f)"
-                :form-id="render?.formId"
-                :display-label="fieldLabelMap[fieldCol(f)]"
-                :exclude-id="editPk"
-                @change="(value: any, extra?: any) => onEditFieldChange(f, value, extra)"
-                @click="onEditFieldEvent(f, 'click')"
-                @blur="onEditFieldEvent(f, 'blur')"
-                @focus="onEditFieldEvent(f, 'focus')"
-              />
-            </ElFormItem>
+            <FormRuntimeNode
+              v-for="f in rootWidgets"
+              :key="f.fieldKey ?? f.key"
+              :exclude-id="editPk"
+              :field="f"
+              :form-id="render?.formId"
+              :helpers="helpers"
+              mode="edit"
+              @change="onEditFieldChange"
+              @click="(f) => onEditFieldEvent(f, 'click')"
+              @blur="(f) => onEditFieldEvent(f, 'blur')"
+              @focus="(f) => onEditFieldEvent(f, 'focus')"
+              @open-pick="(_f, rs) => openPickDialog(rs)"
+              @clear-ref="(_f, rs) => clearRef(rs)"
+            />
           </ElForm>
           <div class="fr-edit-actions">
             <ElButton v-if="canSave" type="primary" @click="onSaveEdit">
@@ -1437,15 +1435,13 @@ onMounted(load);
         <template v-else-if="isDetail">
           <div v-loading="detailLoading" class="fr-detail">
             <div class="fr-detail-grid">
-              <div
-                v-for="f in formFields.filter((x) => editFieldVisible(x))"
-                :key="f.fieldKey ?? ''"
-                class="fr-detail-item"
-                :style="styleToObject(f.styleConfig)"
-              >
-                <span class="fr-di-label">{{ f.label }}</span>
-                <span class="fr-di-value">{{ labelOf(editData, f) }}</span>
-              </div>
+              <FormRuntimeNode
+                v-for="f in rootWidgets"
+                :key="f.fieldKey ?? f.key"
+                :field="f"
+                :helpers="helpers"
+                mode="detail"
+              />
               <div v-if="!formFields.length" class="fr-empty">
                 详情表单未配置字段
               </div>
@@ -1648,7 +1644,9 @@ onMounted(load);
             :meta="subMetaOf(f)"
             :form-id="render?.formId"
             :display-label="dlgLabelMap[fieldCol(f)]"
-            @change="(value: any, extra?: any) => onSubFieldChange(f, value, extra)"
+            @change="
+              (value: any, extra?: any) => onSubFieldChange(f, value, extra)
+            "
           />
         </ElFormItem>
       </ElForm>

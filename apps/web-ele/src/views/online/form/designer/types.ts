@@ -9,6 +9,8 @@ import type {
 } from '#/api/online/types';
 
 export type WidgetKind =
+  | 'block'
+  | 'card'
   | 'checkbox'
   | 'date'
   | 'dateRange'
@@ -25,10 +27,19 @@ export type WidgetKind =
   | 'refTree'
   | 'select'
   | 'switch'
+  | 'tabs'
   | 'text'
   | 'textarea'
+  | 'title'
   | 'tree'
   | 'userSelect';
+
+/** 布局容器 / 展示组件类型（可递归承载子控件） */
+export const CONTAINER_KINDS: WidgetKind[] = ['block', 'card', 'tabs', 'title'];
+
+export function isContainerKind(kind?: string): boolean {
+  return CONTAINER_KINDS.includes(kind as WidgetKind);
+}
 
 /** 引用类控件配置（refSelect/refMulti/refTree），挂在 widget.props.refConfig */
 export interface RefConfig {
@@ -85,6 +96,10 @@ export interface DesignWidget {
   autoFill?: string;
   /** 自动编码规则 JSON 字符串（AUTO_CODE） */
   autoFillJson?: string;
+  /** 容器递归子控件（内部使用 children；持久化时映射为 childWidgetList） */
+  children?: DesignWidget[];
+  /** 节点变量名（可选，便于脚本引用） */
+  variableName?: string;
 }
 
 export interface TableColumnDesign {
@@ -168,6 +183,8 @@ export const WIDGET_CATALOG: Array<{
   icon: string;
   kind: WidgetKind;
   label: string;
+  /** 布局容器/展示组件：查询视图不展示 */
+  layout?: boolean;
   queryOnly?: boolean;
 }> = [
   {
@@ -313,6 +330,38 @@ export const WIDGET_CATALOG: Array<{
     icon: '🌲',
     group: '编辑控件',
     desc: '自关联上级，树形弹窗选择',
+  },
+  {
+    kind: 'block',
+    label: '基础块',
+    icon: '□',
+    group: '布局容器',
+    layout: true,
+    desc: '虚线分组块，内部可继续放置字段与容器',
+  },
+  {
+    kind: 'card',
+    label: '卡片',
+    icon: '▢',
+    group: '布局容器',
+    layout: true,
+    desc: '带标题的卡片容器，内部可递归放置控件',
+  },
+  {
+    kind: 'tabs',
+    label: '标签页',
+    icon: '▤',
+    group: '布局容器',
+    layout: true,
+    desc: '多面板标签页，每个面板为一个分组块',
+  },
+  {
+    kind: 'title',
+    label: '标题栏',
+    icon: '▮',
+    group: '展示组件',
+    layout: true,
+    desc: '分组标题栏，支持背景色/字号/侧边色条',
   },
   {
     kind: 'divider',
@@ -543,13 +592,18 @@ export function normalizeDoc(
   },
   fieldColumns: FormFieldModel[] = [],
 ): FormDesignDoc {
-  let root: any = {};
+  let root: any;
   try {
     root = view.widgetJson ? JSON.parse(view.widgetJson) : {};
   } catch {
     root = {};
   }
   const pc = root.pc ?? root;
+  const rawSize = pc.size;
+  const formSize =
+    rawSize === undefined || rawSize === null || rawSize === ''
+      ? 'default'
+      : rawSize;
   const isQuery = [1, 2].includes(view.viewType);
   const filterRaw = pc.filter ?? {};
   const leftRaw = pc.leftTree ?? {};
@@ -578,7 +632,7 @@ export function normalizeDoc(
     labelPosition: ['left', 'right', 'top'].includes(pc.labelPosition)
       ? pc.labelPosition
       : 'right',
-    size: pc.size || 'default',
+    size: formSize,
     filter: {
       itemWidth: numberOr(filterRaw.itemWidth, 260),
       gutter: numberOr(filterRaw.gutter, 16),
@@ -665,12 +719,19 @@ function normalizeWidget(
   // 绑了字典却仍是 input 的旧配置，自动按字典下拉渲染，避免“有字典却要手输编码”。
   const legacyType =
     dictCode && ['input', 'select'].includes(rawType) ? 'dictSelect' : rawType;
-  return {
+  const widgetType = (legacyType as WidgetKind) || 'input';
+  let childRaw: FormFieldModel[] = [];
+  if (Array.isArray(w.childWidgetList)) {
+    childRaw = w.childWidgetList;
+  } else if (Array.isArray((w as any).children)) {
+    childRaw = (w as any).children as FormFieldModel[];
+  }
+  const widget: DesignWidget = {
     key: w.key || `${field}_${index}`,
     field,
     column: w.column || model?.column || field,
     label: w.label || model?.label || field,
-    widgetType: (legacyType as WidgetKind) || 'input',
+    widgetType,
     filterType: numberOr(w.filterType ?? model?.filterType ?? 2, 2),
     visible: w.visible ?? true,
     advanced: w.advanced ?? false,
@@ -688,7 +749,33 @@ function normalizeWidget(
     options: w.options,
     autoFill: w.autoFill || model?.autoFill,
     autoFillJson: w.autoFillJson || model?.autoFillJson,
+    variableName: w.variableName || undefined,
   };
+  if (isContainerKind(widgetType)) {
+    widget.children = childRaw.map((c, i) => normalizeWidget(c, i, fieldByKey));
+    applyContainerDefaults(widget);
+  }
+  return widget;
+}
+
+/** 容器/标题节点的缺省样式与标题兜底，避免运行时缺字段报错。 */
+function applyContainerDefaults(widget: DesignWidget) {
+  const props = widget.props ?? {};
+  if (widget.widgetType === 'title') {
+    props.bgColor ??= props.bgColor || '';
+    props.textColor ??= props.textColor || '';
+    props.fontSize ??= props.fontSize || 14;
+    props.showBar ??= props.showBar !== false;
+  }
+  if (widget.widgetType === 'card') {
+    props.bordered ??= props.bordered !== false;
+    props.shadow ??= props.shadow || 'never';
+  }
+  widget.props = props;
+  if (!widget.label && widget.widgetType === 'block') widget.label = '基础块';
+  if (!widget.label && widget.widgetType === 'card') widget.label = '卡片';
+  if (!widget.label && widget.widgetType === 'tabs') widget.label = '标签页';
+  if (!widget.label && widget.widgetType === 'title') widget.label = '标题';
 }
 
 function normalizeColumn(c: FormFieldModel, index: number): TableColumnDesign {
@@ -801,7 +888,7 @@ export function buildWidgetJson(doc: FormDesignDoc): string {
     widgetList: doc.widgetList.map(widgetJson),
     tableWidget: {
       ...tableRest,
-      tableColumnList: columns.map(columnJson),
+      tableColumnList: columns.map((column) => columnJson(column)),
     },
   };
   const root: Record<string, any> = {};
@@ -831,7 +918,7 @@ export function buildWidgetJson(doc: FormDesignDoc): string {
 }
 
 function widgetJson(w: DesignWidget) {
-  return {
+  const node: Record<string, any> = {
     key: w.key,
     field: w.field,
     fieldKey: w.field,
@@ -863,7 +950,91 @@ function widgetJson(w: DesignWidget) {
     options: w.options,
     autoFill: w.autoFill || undefined,
     autoFillJson: w.autoFillJson || undefined,
+    variableName: w.variableName || undefined,
   };
+  if (isContainerKind(w.widgetType)) {
+    const children = (w.children ?? []).map((child) => widgetJson(child));
+    if (children.length > 0) node.childWidgetList = children;
+  }
+  return node;
+}
+
+/** 递归查找节点（按 key）。 */
+export function findWidgetRecursive(
+  list: DesignWidget[],
+  key?: string,
+): DesignWidget | undefined {
+  if (!key) return undefined;
+  for (const w of list) {
+    if (w.key === key) return w;
+    if (w.children?.length) {
+      const hit = findWidgetRecursive(w.children, key);
+      if (hit) return hit;
+    }
+  }
+  return undefined;
+}
+
+/** 递归查找节点所在的直接父级数组与父节点。 */
+export function findChildList(
+  list: DesignWidget[],
+  key: string,
+  parent?: DesignWidget,
+):
+  | undefined
+  | { child: DesignWidget; list: DesignWidget[]; parent?: DesignWidget } {
+  for (const w of list) {
+    if (w.key === key) return { child: w, list, parent };
+    if (w.children?.length) {
+      const hit = findChildList(w.children, key, w);
+      if (hit) return hit;
+    }
+  }
+  return undefined;
+}
+
+/** 递归删除节点，返回是否命中。 */
+export function removeWidgetRecursive(
+  list: DesignWidget[],
+  key: string,
+): boolean {
+  const idx = list.findIndex((w) => w.key === key);
+  if (idx !== -1) {
+    list.splice(idx, 1);
+    return true;
+  }
+  for (const w of list) {
+    if (w.children?.length && removeWidgetRecursive(w.children, key))
+      return true;
+  }
+  return false;
+}
+
+/** 递归收集非容器字段（剔除容器节点本身与 divider）。 */
+export function flattenFormWidgets(list: DesignWidget[]): DesignWidget[] {
+  const out: DesignWidget[] = [];
+  const walk = (nodes: DesignWidget[]) => {
+    for (const w of nodes) {
+      if (isContainerKind(w.widgetType)) {
+        if (w.children?.length) walk(w.children);
+      } else if (w.widgetType !== 'divider') {
+        out.push(w);
+      }
+    }
+  };
+  walk(list);
+  return out;
+}
+
+/** 判断 ancestorKey 是否为 targetKey 的祖先（防止容器循环嵌套）。 */
+export function isAncestorKey(
+  list: DesignWidget[],
+  ancestorKey: string,
+  targetKey: string,
+): boolean {
+  const ancestor = findWidgetRecursive(list, ancestorKey);
+  if (!ancestor?.children?.length) return false;
+  return Boolean(findWidgetRecursive(ancestor.children, targetKey));
 }
 
 function columnJson(c: TableColumnDesign) {

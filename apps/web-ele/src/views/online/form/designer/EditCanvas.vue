@@ -1,10 +1,10 @@
 <script lang="ts" setup>
 import type { FormDesignDoc } from './types';
 
-import { ElButton, ElForm, ElFormItem } from 'element-plus';
+import { ElButton, ElForm } from 'element-plus';
 
-import RunWidget from './RunWidget.vue';
 import { styleToObject } from './script';
+import WidgetNode from './WidgetNode.vue';
 
 const props = defineProps<{
   doc: FormDesignDoc;
@@ -13,26 +13,22 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  addWidget: [kind: string];
-  dropField: [field: string];
+  addTab: [key: string];
+  addWidget: [kind: string, parentKey?: string];
+  dropField: [field: string, parentKey?: string];
+  duplicateWidget: [key: string];
+  removeWidget: [key: string];
   select: [kind: string, key?: string];
 }>();
 
-function optionsOf(widget: any) {
-  if (widget.options?.length) return widget.options;
-  return [];
-}
-
-function spanOf(widget: any) {
-  return Math.min(24, Math.max(1, Number(widget.span) || 12));
-}
-
-function onDrop(event: DragEvent) {
+function onTopDrop(event: DragEvent) {
   event.preventDefault();
   const field =
     event.dataTransfer?.getData('text/lunar-field') ||
     event.dataTransfer?.getData('text/plain');
+  const kind = event.dataTransfer?.getData('text/lunar-widget');
   if (field) emit('dropField', field);
+  else if (kind) emit('addWidget', kind);
 }
 </script>
 
@@ -53,7 +49,7 @@ function onDrop(event: DragEvent) {
       <div
         class="edit-body"
         @dragover.prevent
-        @drop.prevent="onDrop"
+        @drop.prevent="onTopDrop"
         @click.stop="emit('select', 'form')"
       >
         <ElForm
@@ -62,65 +58,23 @@ function onDrop(event: DragEvent) {
           :style="styleToObject(doc.formStyle)"
         >
           <div class="edit-grid">
-            <div
+            <WidgetNode
               v-for="widget in doc.widgetList"
               :key="widget.key"
-              class="edit-cell"
-              :class="{
-                'is-selected':
-                  selectedKind === 'condition' && selectedKey === widget.key,
-                'is-hidden': widget.visible === false,
-                'is-divider': widget.widgetType === 'divider',
-              }"
-              :style="{
-                ...styleToObject(widget.styleConfig),
-                gridColumn: `span ${spanOf(widget)}`,
-              }"
-              @click.stop="emit('select', 'condition', widget.key)"
-            >
-              <template v-if="widget.widgetType === 'divider'">
-                <div class="divider-line">{{ widget.label }}</div>
-              </template>
-              <ElFormItem
-                v-else
-                :label="widget.label"
-                :required="widget.required"
-                :label-width="
-                  widget.styleConfig?.labelWidth
-                    ? `${widget.styleConfig.labelWidth}px`
-                    : undefined
-                "
-              >
-                <RunWidget
-                  :model-value="widget.defaultValue"
-                  :options="optionsOf(widget)"
-                  :widget="widget"
-                  preview
-                />
-              </ElFormItem>
-              <div class="cell-actions">
-                <span class="cell-span">{{ spanOf(widget) }}/24</span>
-                <span
-                  v-if="
-                    widget.events?.some(
-                      (e) => e.eventType === 'visible' && e.script,
-                    )
-                  "
-                  class="cell-badge"
-                  >显隐脚本</span>
-                <button
-                  title="删除"
-                  @click.stop="
-                    doc.widgetList.splice(doc.widgetList.indexOf(widget), 1)
-                  "
-                >
-                  ×
-                </button>
-              </div>
-            </div>
+              :doc="doc"
+              :selected-key="selectedKey"
+              :selected-kind="selectedKind"
+              :widget="widget"
+              @add-tab="(k) => emit('addTab', k)"
+              @add-widget="(k, p) => emit('addWidget', k, p)"
+              @drop-field="(f, p) => emit('dropField', f, p)"
+              @duplicate-widget="(k) => emit('duplicateWidget', k)"
+              @remove-widget="(k) => emit('removeWidget', k)"
+              @select="(k, key) => emit('select', k, key)"
+            />
           </div>
         </ElForm>
-        <div class="edit-empty" @click.stop="emit('addWidget', 'input')">
+        <div class="edit-empty" @click="emit('addWidget', 'input')">
           拖入字段或点击添加表单控件
         </div>
       </div>
@@ -171,79 +125,6 @@ function onDrop(event: DragEvent) {
   display: grid;
   grid-template-columns: repeat(24, minmax(0, 1fr));
   gap: 12px;
-}
-
-.edit-cell {
-  position: relative;
-  grid-column: span 12;
-  padding: 4px;
-  cursor: pointer;
-  border: 1px solid transparent;
-  border-radius: 4px;
-}
-
-.edit-cell:hover {
-  background: #f8fafc;
-  border-color: #dcdfe6;
-}
-
-.edit-cell.is-selected {
-  background: #ecf5ff;
-  border-color: #409eff;
-}
-
-.edit-cell.is-hidden {
-  opacity: 0.5;
-}
-
-.edit-cell.is-divider {
-  padding-top: 10px;
-}
-
-.divider-line {
-  padding-bottom: 4px;
-  font-size: 13px;
-  font-weight: 600;
-  color: #303133;
-  border-bottom: 1px dashed #dcdfe6;
-}
-
-.cell-actions {
-  position: absolute;
-  top: -9px;
-  right: 2px;
-  display: none;
-  gap: 4px;
-  align-items: center;
-  padding: 1px 4px;
-  font-size: 10px;
-  background: #fff;
-  border: 1px solid #e4e7ed;
-  border-radius: 3px;
-}
-
-.edit-cell:hover .cell-actions {
-  display: flex;
-}
-
-.cell-span {
-  color: #909399;
-}
-
-.cell-badge {
-  color: #6f42c1;
-}
-
-.cell-actions button {
-  padding: 0 4px;
-  color: #909399;
-  cursor: pointer;
-  background: none;
-  border: none;
-}
-
-.cell-actions button:hover {
-  color: #f56c6c;
 }
 
 .edit-empty {

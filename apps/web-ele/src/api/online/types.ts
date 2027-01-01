@@ -372,6 +372,10 @@ export interface FormFieldModel {
   autoFill?: string;
   /** 自动编码规则 JSON 字符串（AUTO_CODE），形状见 AutoCodeRule */
   autoFillJson?: string;
+  /** 容器节点递归子控件（block/card/tabs/title 使用；旧平铺 JSON 无此字段） */
+  childWidgetList?: FormFieldModel[];
+  /** 节点变量名（容器/字段可选，便于脚本引用） */
+  variableName?: string;
 }
 
 /** 查询条件区配置 */

@@ -13,8 +13,6 @@ import type {
   OnlineDictVO,
 } from '#/api/online/types';
 
-import { autoFillLabel } from '#/api/online/types';
-
 import { computed } from 'vue';
 
 import {
@@ -31,7 +29,14 @@ import {
   ElSwitch,
 } from 'element-plus';
 
-import { FILTER_TYPE_OPTIONS, WIDGET_CATALOG } from './types';
+import { autoFillLabel } from '#/api/online/types';
+
+import {
+  FILTER_TYPE_OPTIONS,
+  findWidgetRecursive,
+  isContainerKind,
+  WIDGET_CATALOG,
+} from './types';
 
 const props = defineProps<{
   columns: FormFieldModel[];
@@ -52,25 +57,31 @@ const OPERATION_TYPES = [
   { label: '提交流程（顶部）', value: 32, row: false, name: '提交流程' },
 ] as const;
 
-const REF_WIDGETS = ['refMulti', 'refSelect', 'refTree'];
+const REF_WIDGETS = new Set(['refMulti', 'refSelect', 'refTree']);
 
 const isQuery = computed(() => [1, 2].includes(props.doc.viewType));
 
 const widget = computed<DesignWidget | undefined>(() =>
   props.selection.kind === 'condition'
-    ? props.doc.widgetList.find((w) => w.key === props.selection.key)
+    ? findWidgetRecursive(props.doc.widgetList, props.selection.key)
     : undefined,
+);
+
+/** 当前选中节点是否为布局容器 / 展示组件 */
+const isContainer = computed(() =>
+  widget.value ? isContainerKind(widget.value.widgetType) : false,
 );
 
 /** 当前控件绑定的字段模型（用于展示自动填充等只读信息） */
 const widgetModel = computed<FormFieldModel | undefined>(() =>
   props.columns.find(
-    (c) => c.fieldKey === widget.value?.field || c.column === widget.value?.column,
+    (c) =>
+      c.fieldKey === widget.value?.field || c.column === widget.value?.column,
   ),
 );
 
 const isRefWidget = computed(() =>
-  widget.value ? REF_WIDGETS.includes(widget.value.widgetType) : false,
+  widget.value ? REF_WIDGETS.has(widget.value.widgetType) : false,
 );
 
 /** 引用配置（挂在 widget.props.refConfig，缺失时惰性创建） */
@@ -98,7 +109,8 @@ const widgetKinds = computed(() => {
   return WIDGET_CATALOG.filter((item) => {
     if (seen.has(item.kind)) return false;
     seen.add(item.kind);
-    return true;
+    // 字段控件的类型切换不提供容器/展示组件
+    return !item.layout;
   });
 });
 
@@ -277,8 +289,76 @@ function removeTableOp(index: number) {
 
 <template>
   <div class="property-panel">
+    <!-- 布局容器 / 展示组件 -->
+    <template v-if="widget && isContainer">
+      <div class="panel-head">
+        <span class="panel-type">容器组件</span>
+        <span class="panel-title">{{ widget.label }}</span>
+      </div>
+      <ElForm label-position="top" size="small" class="prop-form">
+        <ElFormItem label="显示名称">
+          <ElInput v-model="widget.label" />
+        </ElFormItem>
+        <ElFormItem label="变量名">
+          <ElInput
+            v-model="widget.variableName"
+            placeholder="可选，脚本中引用"
+          />
+        </ElFormItem>
+        <ElFormItem label="栅格宽度（1-24）">
+          <ElInputNumber
+            v-model="widget.span"
+            :min="1"
+            :max="24"
+            controls-position="right"
+            class="w-full"
+          />
+        </ElFormItem>
+
+        <template v-if="widget.widgetType === 'card'">
+          <div class="switch-row">
+            <span>显示边框</span>
+            <ElSwitch v-model="widget.props.bordered" size="small" />
+          </div>
+          <ElFormItem label="悬浮阴影">
+            <ElSelect v-model="widget.props.shadow">
+              <ElOption label="无" value="never" />
+              <ElOption label="悬浮显示" value="hover" />
+              <ElOption label="总是显示" value="always" />
+            </ElSelect>
+          </ElFormItem>
+        </template>
+
+        <template v-if="widget.widgetType === 'title'">
+          <div class="switch-row">
+            <span>显示侧边色条</span>
+            <ElSwitch v-model="widget.props.showBar" size="small" />
+          </div>
+          <ElFormItem label="背景色">
+            <ElInput v-model="widget.props.bgColor" type="color" />
+          </ElFormItem>
+          <ElFormItem label="文字颜色">
+            <ElInput v-model="widget.props.textColor" type="color" />
+          </ElFormItem>
+          <ElFormItem label="字号">
+            <ElInputNumber
+              v-model="widget.props.fontSize"
+              :min="12"
+              :max="24"
+              controls-position="right"
+              class="w-full"
+            />
+          </ElFormItem>
+        </template>
+
+        <div class="field-tip">
+          容器内部可继续拖入字段或子容器；标签页的每个面板本身是一个分组块。
+        </div>
+      </ElForm>
+    </template>
+
     <!-- 查询条件 -->
-    <template v-if="widget">
+    <template v-else-if="widget">
       <div class="panel-head">
         <span class="panel-type">查询条件</span>
         <span class="panel-title">{{ widget.label || widget.field }}</span>
@@ -338,7 +418,9 @@ function removeTableOp(index: number) {
             </div>
             <ElFormItem v-if="autoFillText" label="自动填充">
               <div class="field-tip">
-                该字段由后端按「{{ autoFillText }}」自动填充，运行期不可手工覆盖。
+                该字段由后端按「{{
+                  autoFillText
+                }}」自动填充，运行期不可手工覆盖。
               </div>
             </ElFormItem>
           </ElForm>
@@ -452,21 +534,27 @@ function removeTableOp(index: number) {
               <ElInput
                 :model-value="refConfig().refTableName"
                 placeholder="如 biz_bank"
-                @update:model-value="(v: string) => (refConfig().refTableName = v)"
+                @update:model-value="
+                  (v: string) => (refConfig().refTableName = v)
+                "
               />
             </ElFormItem>
             <ElFormItem label="目标主键列">
               <ElInput
                 :model-value="refConfig().refPkColumn"
                 placeholder="如 id"
-                @update:model-value="(v: string) => (refConfig().refPkColumn = v)"
+                @update:model-value="
+                  (v: string) => (refConfig().refPkColumn = v)
+                "
               />
             </ElFormItem>
             <ElFormItem label="标签列（显示文本）">
               <ElInput
                 :model-value="refConfig().labelColumn"
                 placeholder="如 bank_name"
-                @update:model-value="(v: string) => (refConfig().labelColumn = v)"
+                @update:model-value="
+                  (v: string) => (refConfig().labelColumn = v)
+                "
               />
             </ElFormItem>
             <ElFormItem
@@ -476,7 +564,9 @@ function removeTableOp(index: number) {
               <ElInput
                 :model-value="refConfig().parentColumn || 'parent_id'"
                 placeholder="默认 parent_id"
-                @update:model-value="(v: string) => (refConfig().parentColumn = v)"
+                @update:model-value="
+                  (v: string) => (refConfig().parentColumn = v)
+                "
               />
             </ElFormItem>
             <div class="field-tip">
@@ -720,7 +810,7 @@ function removeTableOp(index: number) {
           <ElInput
             v-model="op.formId"
             size="small"
- class="op-meta-input"
+            class="op-meta-input"
             placeholder="绑定目标表单 Id（详情/编辑）"
           />
         </div>

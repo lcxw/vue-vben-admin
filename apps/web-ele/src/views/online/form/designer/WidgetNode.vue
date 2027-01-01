@@ -1,0 +1,420 @@
+<script lang="ts" setup>
+import type { DesignWidget, FormDesignDoc } from './types';
+
+import { computed } from 'vue';
+
+import { ElFormItem, ElTabPane, ElTabs } from 'element-plus';
+
+import RunWidget from './RunWidget.vue';
+import { styleToObject } from './script';
+import { isContainerKind } from './types';
+
+const props = defineProps<{
+  doc: FormDesignDoc;
+  parentKey?: string;
+  selectedKey?: string;
+  selectedKind?: string;
+  widget: DesignWidget;
+}>();
+
+const emit = defineEmits<{
+  addTab: [key: string];
+  addWidget: [kind: string, parentKey?: string];
+  dropField: [field: string, parentKey?: string];
+  duplicateWidget: [key: string];
+  removeWidget: [key: string];
+  select: [kind: string, key?: string];
+}>();
+
+const widget = computed(() => props.widget);
+const kind = computed(() => widget.value.widgetType);
+const container = computed(() => isContainerKind(kind.value));
+const selected = computed(
+  () =>
+    props.selectedKind === 'condition' &&
+    props.selectedKey === widget.value.key,
+);
+
+function optionsOf(w: DesignWidget) {
+  return w.options?.length ? w.options : [];
+}
+
+function spanOf(w: DesignWidget) {
+  return Math.min(24, Math.max(1, Number(w.span) || 12));
+}
+
+function onZoneDrop(event: DragEvent, targetKey = widget.value.key) {
+  event.preventDefault();
+  event.stopPropagation();
+  const field =
+    event.dataTransfer?.getData('text/lunar-field') ||
+    event.dataTransfer?.getData('text/plain');
+  const kindVal = event.dataTransfer?.getData('text/lunar-widget');
+  if (field) emit('dropField', field, targetKey);
+  else if (kindVal) emit('addWidget', kindVal, targetKey);
+}
+
+function onZoneDragOver(event: DragEvent) {
+  event.preventDefault();
+  event.stopPropagation();
+}
+
+function onSelect() {
+  emit('select', 'condition', widget.value.key);
+}
+
+function onRemove() {
+  emit('removeWidget', widget.value.key);
+}
+
+function onDuplicate() {
+  emit('duplicateWidget', widget.value.key);
+}
+
+// ---- title 节点样式缺省 ----
+const titleStyle = computed(() => {
+  const p = widget.value.props || {};
+  return {
+    background: p.bgColor || undefined,
+    color: p.textColor || undefined,
+    fontSize: `${p.fontSize || 14}px`,
+  };
+});
+const showBar = computed(() => widget.value.props?.showBar !== false);
+
+const titlePanels = computed(() => widget.value.children ?? []);
+</script>
+
+<template>
+  <!-- 普通字段节点 -->
+  <div
+    v-if="!container"
+    class="edit-cell"
+    :class="{
+      'is-selected': selected,
+      'is-hidden': widget.visible === false,
+      'is-divider': kind === 'divider',
+    }"
+    :style="{
+      ...styleToObject(widget.styleConfig),
+      gridColumn: `span ${spanOf(widget)}`,
+    }"
+    @click.stop="onSelect"
+  >
+    <template v-if="kind === 'divider'">
+      <div class="divider-line">{{ widget.label }}</div>
+    </template>
+    <ElFormItem
+      v-else
+      :label="widget.label"
+      :required="widget.required"
+      :label-width="
+        widget.styleConfig?.labelWidth
+          ? `${widget.styleConfig.labelWidth}px`
+          : undefined
+      "
+    >
+      <RunWidget
+        :model-value="widget.defaultValue"
+        :options="optionsOf(widget)"
+        :widget="widget"
+        preview
+      />
+    </ElFormItem>
+    <div class="cell-actions">
+      <span class="cell-span">{{ spanOf(widget) }}/24</span>
+      <button title="复制" @click.stop="onDuplicate">⧉</button>
+      <button title="删除" @click.stop="onRemove">×</button>
+    </div>
+  </div>
+
+  <!-- 基础块 / 卡片容器 -->
+  <div
+    v-else-if="kind === 'block' || kind === 'card'"
+    class="node-container"
+    :class="[`node-${kind}`, { 'is-selected': selected }]"
+    :style="{ gridColumn: `span ${spanOf(widget)}` }"
+    @click.stop="onSelect"
+  >
+    <div class="container-head">
+      <span class="container-title">{{ widget.label }}</span>
+      <div class="cell-actions">
+        <button title="复制" @click.stop="onDuplicate">⧉</button>
+        <button title="删除" @click.stop="onRemove">×</button>
+      </div>
+    </div>
+    <div class="node-grid" @dragover="onZoneDragOver" @drop="onZoneDrop">
+      <WidgetNode
+        v-for="child in widget.children"
+        :key="child.key"
+        :doc="doc"
+        :parent-key="widget.key"
+        :selected-key="selectedKey"
+        :selected-kind="selectedKind"
+        :widget="child"
+        @add-tab="(k) => emit('addTab', k)"
+        @add-widget="(k, p) => emit('addWidget', k, p)"
+        @drop-field="(f, p) => emit('dropField', f, p)"
+        @duplicate-widget="(k) => emit('duplicateWidget', k)"
+        @remove-widget="(k) => emit('removeWidget', k)"
+        @select="(k, key) => emit('select', k, key)"
+      />
+      <div v-if="!widget.children?.length" class="node-empty">
+        拖入字段或组件到本块
+      </div>
+    </div>
+  </div>
+
+  <!-- 标签页容器：children 为多个面板节点，每个面板有自己的 label 和 children -->
+  <div
+    v-else-if="kind === 'tabs'"
+    class="node-container node-tabs"
+    :class="{ 'is-selected': selected }"
+    :style="{ gridColumn: `span ${spanOf(widget)}` }"
+    @click.stop="onSelect"
+  >
+    <div class="container-head">
+      <span class="container-title">{{ widget.label }}</span>
+      <div class="cell-actions">
+        <button title="新增页签" @click.stop="emit('addTab', widget.key)">
+          ＋页签
+        </button>
+        <button title="复制" @click.stop="onDuplicate">⧉</button>
+        <button title="删除" @click.stop="onRemove">×</button>
+      </div>
+    </div>
+    <ElTabs>
+      <ElTabPane
+        v-for="panel in titlePanels"
+        :key="panel.key"
+        :label="panel.label"
+      >
+        <div
+          class="node-grid"
+          :class="{
+            'is-selected':
+              selectedKind === 'condition' && selectedKey === panel.key,
+          }"
+          @click.stop="emit('select', 'condition', panel.key)"
+          @dragover="onZoneDragOver"
+          @drop="onZoneDrop($event, panel.key)"
+        >
+          <WidgetNode
+            v-for="child in panel.children"
+            :key="child.key"
+            :doc="doc"
+            :parent-key="panel.key"
+            :selected-key="selectedKey"
+            :selected-kind="selectedKind"
+            :widget="child"
+            @add-tab="(k) => emit('addTab', k)"
+            @add-widget="(k, p) => emit('addWidget', k, p)"
+            @drop-field="(f, p) => emit('dropField', f, p)"
+            @duplicate-widget="(k) => emit('duplicateWidget', k)"
+            @remove-widget="(k) => emit('removeWidget', k)"
+            @select="(k, key) => emit('select', k, key)"
+          />
+          <div v-if="!panel.children?.length" class="node-empty">
+            拖入字段或组件到本面板
+          </div>
+        </div>
+      </ElTabPane>
+    </ElTabs>
+  </div>
+
+  <!-- 标题栏 -->
+  <div
+    v-else-if="kind === 'title'"
+    class="node-container node-title"
+    :class="{ 'is-selected': selected }"
+    :style="{ gridColumn: `span ${spanOf(widget)}` }"
+    @click.stop="onSelect"
+  >
+    <div class="title-bar" :style="titleStyle">
+      <span v-if="showBar" class="title-bar__side"></span>
+      <span class="title-bar__text">{{ widget.label }}</span>
+      <div class="cell-actions">
+        <button title="复制" @click.stop="onDuplicate">⧉</button>
+        <button title="删除" @click.stop="onRemove">×</button>
+      </div>
+    </div>
+    <div
+      v-if="widget.children?.length"
+      class="node-grid"
+      @dragover="onZoneDragOver"
+      @drop="onZoneDrop"
+    >
+      <WidgetNode
+        v-for="child in widget.children"
+        :key="child.key"
+        :doc="doc"
+        :parent-key="widget.key"
+        :selected-key="selectedKey"
+        :selected-kind="selectedKind"
+        :widget="child"
+        @add-tab="(k) => emit('addTab', k)"
+        @add-widget="(k, p) => emit('addWidget', k, p)"
+        @drop-field="(f, p) => emit('dropField', f, p)"
+        @duplicate-widget="(k) => emit('duplicateWidget', k)"
+        @remove-widget="(k) => emit('removeWidget', k)"
+        @select="(k, key) => emit('select', k, key)"
+      />
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.edit-cell {
+  position: relative;
+  grid-column: span 12;
+  padding: 4px;
+  cursor: pointer;
+  border: 1px solid transparent;
+  border-radius: 4px;
+}
+
+.edit-cell:hover {
+  background: #f8fafc;
+  border-color: #dcdfe6;
+}
+
+.edit-cell.is-selected {
+  background: #ecf5ff;
+  border-color: #409eff;
+}
+
+.edit-cell.is-hidden {
+  opacity: 0.5;
+}
+
+.edit-cell.is-divider {
+  padding-top: 10px;
+}
+
+.divider-line {
+  padding-bottom: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #303133;
+  border-bottom: 1px dashed #dcdfe6;
+}
+
+.node-container {
+  position: relative;
+  grid-column: span 24;
+  padding: 12px;
+  border-radius: 6px;
+}
+
+.node-block {
+  border: 1px dashed #c0c4cc;
+}
+
+.node-card {
+  padding: 0;
+  background: #fff;
+  border: 1px solid #ebeef5;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 6%);
+}
+
+.node-container.is-selected {
+  outline: 2px solid #409eff;
+}
+
+.container-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 2px 10px;
+}
+
+.node-card .container-head {
+  padding: 12px 12px 0;
+}
+
+.container-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #303133;
+}
+
+.node-grid {
+  display: grid;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.node-empty {
+  grid-column: span 24;
+  padding: 16px;
+  font-size: 12px;
+  color: #909399;
+  text-align: center;
+  border: 1px dashed #e4e7ed;
+  border-radius: 4px;
+}
+
+.node-grid.is-selected {
+  outline: 2px solid #409eff;
+  outline-offset: 2px;
+}
+
+.node-tabs .container-head {
+  padding-bottom: 8px;
+}
+
+.title-bar {
+  position: relative;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 12px;
+  border-radius: 4px;
+}
+
+.title-bar__side {
+  width: 4px;
+  height: 16px;
+  background: currentcolor;
+  border-radius: 2px;
+}
+
+.title-bar__text {
+  flex: 1;
+  font-weight: 600;
+}
+
+.cell-actions {
+  position: relative;
+  display: none;
+  gap: 4px;
+  align-items: center;
+  padding: 1px 4px;
+  font-size: 10px;
+  background: #fff;
+  border: 1px solid #e4e7ed;
+  border-radius: 3px;
+}
+
+.edit-cell:hover .cell-actions,
+.node-container:hover .cell-actions {
+  display: flex;
+}
+
+.cell-actions button {
+  padding: 0 4px;
+  color: #909399;
+  cursor: pointer;
+  background: none;
+  border: none;
+}
+
+.cell-actions button:hover {
+  color: #f56c6c;
+}
+
+.cell-span {
+  color: #909399;
+}
+</style>
