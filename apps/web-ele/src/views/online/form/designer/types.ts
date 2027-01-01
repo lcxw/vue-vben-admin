@@ -65,6 +65,81 @@ export function isNonFieldKind(kind?: string): boolean {
   return NON_FIELD_KINDS.includes(kind as WidgetKind);
 }
 
+/** 业务表格（dataTable）单列自定义配置，挂在 widget.props.columns。 */
+export interface DataTableColumnConfig {
+  /** 对应子表列 fieldKey（或 key），必填 */
+  fieldKey: string;
+  /** 覆盖子表列标题 */
+  label?: string;
+  /** 列宽 px；空/0 表示不指定 */
+  width?: number;
+  align?: '' | 'center' | 'left' | 'right';
+  /** false 时运行期隐藏该列；缺省视为可见 */
+  visible?: boolean;
+}
+
+/** 运行时/设计态统一解析后的业务表格列。 */
+export interface DataTableResolvedColumn {
+  fieldKey: string;
+  label: string;
+  width?: number;
+  align: '' | 'center' | 'left' | 'right';
+}
+
+/**
+ * 解析业务表格最终列：
+ * - `props.columns` 存在时优先按其 `visible !== false` 的顺序渲染（字段须存在于子表列）；
+ * - 否则兼容旧数据：`props.columnKeys` 非空时只显示选中列；
+ * - 都未配置时展示子表全部列。
+ */
+export function resolveDataTableColumns(
+  subColumns: FormFieldModel[] | undefined,
+  props: Record<string, any> | undefined,
+): DataTableResolvedColumn[] {
+  const all = subColumns ?? [];
+  const byKey = new Map(all.map((c) => [c.fieldKey || c.key || '', c]));
+  const cfgList: DataTableColumnConfig[] = Array.isArray(props?.columns)
+    ? (props.columns as DataTableColumnConfig[])
+    : [];
+
+  if (cfgList.length > 0) {
+    return cfgList
+      .filter((cfg) => cfg && cfg.visible !== false)
+      .map((cfg): DataTableResolvedColumn | undefined => {
+        const col = byKey.get(cfg.fieldKey);
+        if (!col) return undefined;
+        return {
+          fieldKey: cfg.fieldKey,
+          label: cfg.label || col.label || cfg.fieldKey,
+          width:
+            typeof cfg.width === 'number' && cfg.width > 0
+              ? cfg.width
+              : undefined,
+          align: cfg.align || '',
+        };
+      })
+      .filter((c): c is DataTableResolvedColumn => Boolean(c));
+  }
+
+  const keys = props?.columnKeys;
+  if (Array.isArray(keys) && keys.length > 0) {
+    const picked = new Set(keys.map(String));
+    const filtered = all.filter((c) => picked.has(String(c.fieldKey || c.key)));
+    const base = filtered.length > 0 ? filtered : all;
+    return base.map((c) => ({
+      fieldKey: c.fieldKey || c.key || '',
+      label: c.label || '',
+      align: '',
+    }));
+  }
+
+  return all.map((c) => ({
+    fieldKey: c.fieldKey || c.key || '',
+    label: c.label || '',
+    align: '',
+  }));
+}
+
 /** 引用类控件配置（refSelect/refMulti/refTree），挂在 widget.props.refConfig */
 export interface RefConfig {
   /** 目标表模型 Id */
@@ -858,12 +933,11 @@ function normalizeColumn(c: FormFieldModel, index: number): TableColumnDesign {
     events: Array.isArray(c.events) ? c.events : [],
     autoFill: c.autoFill,
     autoFillJson: c.autoFillJson,
-    statType:
-      (['sum', 'avg', 'count', 'max', 'min'] as const).includes(
-        c.statType as any,
-      )
-        ? ((c.statType as any) as TableColumnDesign['statType'])
-        : '',
+    statType: (['sum', 'avg', 'count', 'max', 'min'] as const).includes(
+      c.statType as any,
+    )
+      ? (c.statType as any as TableColumnDesign['statType'])
+      : '',
   };
 }
 

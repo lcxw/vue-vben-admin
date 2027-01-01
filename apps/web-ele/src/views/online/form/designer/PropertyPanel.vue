@@ -1,5 +1,7 @@
 <script lang="ts" setup>
+/* eslint-disable vue/no-mutating-props -- 设计器属性面板沿用对传入 doc 的受控原地编辑，保存由父级统一序列化 */
 import type {
+  DataTableColumnConfig,
   DesignWidget,
   FormDesignDoc,
   RefConfig,
@@ -106,8 +108,67 @@ const subTableOptions = computed(() =>
 
 /** 当前绑定的子表（业务表格控件只读列清单）。 */
 const boundSubTable = computed(() =>
-  (props.subTables || []).find((s) => s.edgeId === widget.value?.props?.subTableKey),
+  (props.subTables || []).find(
+    (s) => s.edgeId === widget.value?.props?.subTableKey,
+  ),
 );
+
+interface DataTableColDraft {
+  fieldKey: string;
+  sourceLabel: string;
+  label: string;
+  width: number | undefined;
+  align: '' | 'center' | 'left' | 'right';
+  visible: boolean;
+}
+
+/** 业务表格列草稿：子表列 + props.columns 合并，仅用于面板回显，不直接回写。 */
+const colDrafts = computed<DataTableColDraft[]>(() => {
+  const all = boundSubTable.value?.columns ?? [];
+  const cfgs = Array.isArray(widget.value?.props?.columns)
+    ? (widget.value.props.columns as DataTableColumnConfig[])
+    : [];
+  return all.map((col) => {
+    const fieldKey = String(col.fieldKey || col.key || '');
+    const cfg = cfgs.find((c) => c.fieldKey === fieldKey);
+    return {
+      fieldKey,
+      sourceLabel: col.label || fieldKey,
+      label: cfg?.label ?? (col.label || ''),
+      width:
+        typeof cfg?.width === 'number' && cfg.width > 0 ? cfg.width : undefined,
+      align: cfg?.align || '',
+      visible: cfg ? cfg.visible !== false : true,
+    };
+  });
+});
+
+function ensureColumnCfg(fieldKey: string): DataTableColumnConfig | undefined {
+  const w = widget.value;
+  if (!w) return undefined;
+  if (!Array.isArray(w.props.columns)) w.props.columns = [];
+  const list = w.props.columns as DataTableColumnConfig[];
+  let cfg = list.find((c) => c.fieldKey === fieldKey);
+  if (!cfg) {
+    cfg = { fieldKey, visible: true };
+    list.push(cfg);
+  }
+  return cfg;
+}
+
+/** 单点修改某列配置（经显式 patch 写入 props.columns，避免 computed 内部直改）。 */
+function patchColumn(fieldKey: string, patch: Partial<DataTableColumnConfig>) {
+  const cfg = ensureColumnCfg(fieldKey);
+  if (cfg) Object.assign(cfg, patch);
+}
+
+/** 恢复默认：清空自定义列配置与旧版展示列选择。 */
+function resetDataTableColumns() {
+  const w = widget.value;
+  if (!w) return;
+  delete w.props.columns;
+  w.props.columnKeys = [];
+}
 
 /** 引用配置（挂在 widget.props.refConfig，缺失时惰性创建） */
 function refConfig(): RefConfig {
@@ -261,7 +322,7 @@ function updateOptions(text: string) {
 function syncTablePageSizes(text: string) {
   props.doc.table.pageSizes = text
     .split(/[,，\s]+/)
-    .map((s) => Number(s))
+    .map(Number)
     .filter((n) => Number.isFinite(n) && n > 0);
 }
 
@@ -313,6 +374,7 @@ function removeTableOp(index: number) {
 </script>
 
 <template>
+  <!-- eslint-disable vue/no-mutating-props -- 设计器属性面板沿用对传入 doc 的受控原地编辑，保存由父级统一序列化 -->
   <div class="property-panel">
     <!-- 布局容器 / 展示组件 -->
     <template v-if="widget && isContainer">
@@ -406,10 +468,7 @@ function removeTableOp(index: number) {
             />
           </ElFormItem>
           <ElFormItem label="高度">
-            <ElInput
-              v-model="widget.props.height"
-              placeholder="如 160px"
-            />
+            <ElInput v-model="widget.props.height" placeholder="如 160px" />
           </ElFormItem>
           <ElFormItem label="圆角（px）">
             <ElInputNumber
@@ -464,28 +523,96 @@ function removeTableOp(index: number) {
               />
             </ElSelect>
           </ElFormItem>
-          <ElFormItem v-if="boundSubTable" label="展示列">
-            <ElSelect
-              v-model="widget.props.columnKeys"
-              collapse-tags
-              collapse-tags-tooltip
-              filterable
-              multiple
-              placeholder="默认展示全部列，可勾选要展示的列"
+
+          <template v-if="boundSubTable">
+            <ElFormItem label="展示列（旧版快捷选择）">
+              <ElSelect
+                v-model="widget.props.columnKeys"
+                collapse-tags
+                collapse-tags-tooltip
+                filterable
+                multiple
+                placeholder="默认展示全部列，可勾选要展示的列"
+              >
+                <ElOption
+                  v-for="col in boundSubTable.columns"
+                  :key="col.fieldKey || col.key"
+                  :label="col.label || col.fieldKey || col.key"
+                  :value="col.fieldKey || col.key || ''"
+                />
+              </ElSelect>
+              <div class="field-tip">
+                配置了下方「列配置」后以列配置为准；此处仅作兼容快速勾选。
+              </div>
+            </ElFormItem>
+
+            <div class="dt-col-head">
+              <span>列配置</span>
+              <button class="mini-btn" @click="resetDataTableColumns">
+                恢复默认
+              </button>
+            </div>
+            <div
+              v-for="draft in colDrafts"
+              :key="draft.fieldKey"
+              class="dt-col-row"
             >
-              <ElOption
-                v-for="col in boundSubTable.columns"
-                :key="col.fieldKey || col.key"
-                :label="col.label || col.fieldKey || col.key"
-                :value="col.fieldKey || col.key || ''"
-              />
-            </ElSelect>
-          </ElFormItem>
-          <div v-if="boundSubTable" class="field-tip">
-            子表全部列：{{ boundSubTable.columns.map((c) => c.label || c.fieldKey).join('、') || '子表暂未配置列' }}
-          </div>
+              <div class="dt-col-row__title">
+                <ElSwitch
+                  :model-value="draft.visible"
+                  size="small"
+                  @change="
+                    (v: string | number | boolean) =>
+                      patchColumn(draft.fieldKey, { visible: Boolean(v) })
+                  "
+                />
+                <span>{{ draft.sourceLabel }}</span>
+              </div>
+              <div class="dt-col-row__fields">
+                <ElInput
+                  :model-value="draft.label"
+                  placeholder="列标题"
+                  @update:model-value="
+                    (v: string) => patchColumn(draft.fieldKey, { label: v })
+                  "
+                />
+                <ElInputNumber
+                  :model-value="draft.width"
+                  :min="0"
+                  :max="600"
+                  controls-position="right"
+                  placeholder="宽"
+                  class="dt-col-width"
+                  @update:model-value="
+                    (v: number | undefined) =>
+                      patchColumn(draft.fieldKey, {
+                        width:
+                          v === undefined || v === null ? undefined : Number(v),
+                      })
+                  "
+                />
+                <ElSelect
+                  :model-value="draft.align"
+                  @update:model-value="
+                    (v: string | number | boolean) =>
+                      patchColumn(draft.fieldKey, {
+                        align: String(v || '') as any,
+                      })
+                  "
+                >
+                  <ElOption label="默认" value="" />
+                  <ElOption label="左" value="left" />
+                  <ElOption label="中" value="center" />
+                  <ElOption label="右" value="right" />
+                </ElSelect>
+              </div>
+            </div>
+            <div v-if="!colDrafts.length" class="field-tip">
+              子表暂未配置列。
+            </div>
+          </template>
           <div v-else class="field-tip">
-            未绑定子表时运行时仅展示结构占位；绑定后可按项目部门任务等子表列配置展示列。
+            未绑定子表时运行时仅展示结构占位；绑定后可配置列标题、列宽、对齐与显隐。
           </div>
         </template>
       </ElForm>
@@ -1283,14 +1410,56 @@ function removeTableOp(index: number) {
   color: #909399;
 }
 
+.dt-col-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 8px 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #303133;
+}
+
+.dt-col-row {
+  padding: 8px 0;
+  border-bottom: 1px dashed #ebeef5;
+}
+
+.dt-col-row__title {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: #606266;
+}
+
+.dt-col-row__fields {
+  display: flex;
+  gap: 6px;
+}
+
+.dt-col-row__fields .el-input,
+.dt-col-row__fields .el-select {
+  flex: 1;
+}
+
+.dt-col-width {
+  width: 90px;
+}
+
+.dt-col-width .el-input__inner {
+  text-align: center;
+}
+
 .panel-readonly-tip {
-  margin: 6px 0 2px;
   padding: 6px 8px;
+  margin: 6px 0 2px;
   font-size: 11px;
+  line-height: 16px;
   color: #e6a23c;
   background: #fdf6ec;
   border-radius: 4px;
-  line-height: 16px;
 }
 
 .filter-option {

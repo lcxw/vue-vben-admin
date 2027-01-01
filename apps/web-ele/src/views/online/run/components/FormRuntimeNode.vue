@@ -20,7 +20,10 @@ import {
 
 import RunWidget from '../../form/designer/RunWidget.vue';
 import { styleToObject } from '../../form/designer/script';
-import { isContainerKind } from '../../form/designer/types';
+import {
+  isContainerKind,
+  resolveDataTableColumns,
+} from '../../form/designer/types';
 
 /** 由运行时页面注入的字段取值/解析助手，避免节点内复制业务规则。 */
 export interface RuntimeHelpers {
@@ -90,7 +93,9 @@ const imageProps = computed(() => props.field.props || {});
 const imageStyle = computed(() => ({
   width: imageProps.value.width || undefined,
   height: imageProps.value.height || undefined,
-  borderRadius: imageProps.value.round ? `${imageProps.value.round}px` : undefined,
+  borderRadius: imageProps.value.round
+    ? `${imageProps.value.round}px`
+    : undefined,
 }));
 
 const buttonProps = computed(() => props.field.props || {});
@@ -103,18 +108,24 @@ const boundSubTable = computed(() => {
     list.find((s) => s.edgeId === key) || list.find((s) => s.tableName === key)
   );
 });
-const boundColumns = computed(() => {
-  const all = boundSubTable.value?.columns ?? [];
-  const keys = props.field.props?.columnKeys;
-  if (!Array.isArray(keys) || keys.length === 0) return all;
-  const picked = new Set(keys.map(String));
-  const filtered = all.filter((c) => picked.has(String(c.fieldKey || c.key)));
-  return filtered.length > 0 ? filtered : all;
-});
+const boundColumns = computed(() =>
+  resolveDataTableColumns(boundSubTable.value?.columns, props.field.props),
+);
 const boundRows = computed(() => {
   if (!boundSubTable.value || !props.helpers.subRowsOf) return [];
   return props.helpers.subRowsOf(boundSubTable.value.edgeId) || [];
 });
+
+/** 表头/单元格列样式：列宽 px + 对齐方式。 */
+function columnStyle(col: {
+  align?: string;
+  width?: number;
+}): Record<string, string> {
+  const style: Record<string, string> = {};
+  if (col.width) style.width = `${col.width}px`;
+  if (col.align) style.textAlign = col.align;
+  return style;
+}
 
 function onButtonClick() {
   emit('click', props.field);
@@ -156,30 +167,36 @@ function onChange(v: any, extra?: any) {
       <div v-if="field.props?.title" class="rt-container__head">
         {{ field.props.title }}
       </div>
-      <table v-if="boundSubTable" class="rt-mini-table">
+      <table v-if="boundSubTable && boundColumns.length" class="rt-mini-table">
         <thead>
           <tr>
-            <th v-for="c in boundColumns" :key="c.fieldKey || c.key">
-              {{ c.label }}
+            <th
+              v-for="col in boundColumns"
+              :key="col.fieldKey"
+              :style="columnStyle(col)"
+            >
+              {{ col.label }}
             </th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="(row, ri) in boundRows" :key="ri">
-            <td v-for="c in boundColumns" :key="c.fieldKey || c.key">
-              {{ row[c.fieldKey || ''] ?? '-' }}
+            <td
+              v-for="col in boundColumns"
+              :key="col.fieldKey"
+              :style="columnStyle(col)"
+            >
+              {{ row[col.fieldKey] ?? '-' }}
             </td>
           </tr>
           <tr v-if="!boundRows.length">
-            <td
-              :colspan="boundColumns.length"
-              class="rt-mini-empty"
-            >
+            <td :colspan="boundColumns.length" class="rt-mini-empty">
               暂无数据
             </td>
           </tr>
         </tbody>
       </table>
+      <div v-else-if="boundSubTable" class="rt-mini-empty">暂无可用列</div>
       <div v-else class="rt-mini-empty">未绑定子表</div>
     </div>
 
@@ -252,7 +269,9 @@ function onChange(v: any, extra?: any) {
 
     <!-- 基础块 / 卡片 / 表格容器 -->
     <div
-      v-else-if="kind === 'block' || kind === 'card' || kind === 'tableContainer'"
+      v-else-if="
+        kind === 'block' || kind === 'card' || kind === 'tableContainer'
+      "
       class="rt-container"
       :class="`rt-${kind}`"
     >
@@ -423,17 +442,17 @@ function onChange(v: any, extra?: any) {
 .rt-mini-table {
   width: 100%;
   border-collapse: collapse;
+  background: #fff;
   border: 1px solid #ebeef5;
   border-radius: 6px;
-  background: #fff;
 }
 
 .rt-mini-table th,
 .rt-mini-table td {
   padding: 6px 10px;
   font-size: 12px;
-  border-bottom: 1px solid #ebeef5;
   text-align: left;
+  border-bottom: 1px solid #ebeef5;
 }
 
 .rt-mini-table th {

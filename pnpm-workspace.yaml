@@ -36,6 +36,7 @@ overrides:
   pinia: 'catalog:'
   prosemirror-view: ^1.42.6
   vue: 'catalog:'
+  vue-router: 'catalog:'
 
 catalog:
   '@ast-grep/napi': ^0.51.4

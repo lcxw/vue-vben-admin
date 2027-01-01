@@ -1,15 +1,13 @@
 <script lang="ts" setup>
-import type { DesignWidget, FormDesignDoc } from './types';
+import type {
+  DataTableColumnConfig,
+  DesignWidget,
+  FormDesignDoc,
+} from './types';
 
 import { computed } from 'vue';
 
-import {
-  ElButton,
-  ElFormItem,
-  ElImage,
-  ElTabPane,
-  ElTabs,
-} from 'element-plus';
+import { ElButton, ElFormItem, ElImage, ElTabPane, ElTabs } from 'element-plus';
 
 import RunWidget from './RunWidget.vue';
 import { styleToObject } from './script';
@@ -97,7 +95,9 @@ const imageProps = computed(() => widget.value.props || {});
 const imageStyle = computed(() => ({
   width: imageProps.value.width || undefined,
   height: imageProps.value.height || undefined,
-  borderRadius: imageProps.value.round ? `${imageProps.value.round}px` : undefined,
+  borderRadius: imageProps.value.round
+    ? `${imageProps.value.round}px`
+    : undefined,
 }));
 
 const buttonProps = computed(() => widget.value.props || {});
@@ -105,6 +105,23 @@ const buttonProps = computed(() => widget.value.props || {});
 const dataTableMeta = computed(() => {
   const p = widget.value.props || {};
   return p.title || p.subTableKey || '未绑定子表';
+});
+
+/** 设计态可见列名（优先 props.columns 可见项，兼容旧 columnKeys）。 */
+const dataTableCols = computed<string[]>(() => {
+  const p = widget.value.props || {};
+  const cfgs: DataTableColumnConfig[] = Array.isArray(p.columns)
+    ? p.columns
+    : [];
+  if (cfgs.length > 0) {
+    return cfgs
+      .filter((c) => c.visible !== false)
+      .map((c) => c.label || c.fieldKey);
+  }
+  if (Array.isArray(p.columnKeys) && p.columnKeys.length > 0) {
+    return p.columnKeys.map(String);
+  }
+  return [];
 });
 </script>
 
@@ -155,7 +172,12 @@ const dataTableMeta = computed(() => {
         <span class="design-table__title">{{ dataTableMeta }}</span>
         <span class="design-table__hint">只读业务表格</span>
       </div>
-      <div class="design-table__rows">
+      <div v-if="dataTableCols.length" class="design-table__cols">
+        <span v-for="col in dataTableCols" :key="col" class="design-table__col">
+          {{ col }}
+        </span>
+      </div>
+      <div v-else class="design-table__rows">
         <span v-for="i in 3" :key="i" class="design-table__row"></span>
       </div>
     </div>
@@ -490,11 +512,11 @@ const dataTableMeta = computed(() => {
   min-height: 32px;
   padding: 6px 10px;
   font-size: 13px;
+  line-height: 20px;
   color: #606266;
   background: #f5f7fa;
   border: 1px solid #e4e7ed;
   border-radius: 4px;
-  line-height: 20px;
 }
 
 .design-image {
@@ -528,9 +550,9 @@ const dataTableMeta = computed(() => {
 
 .design-table {
   padding: 8px;
+  background: #fff;
   border: 1px solid #ebeef5;
   border-radius: 6px;
-  background: #fff;
 }
 
 .design-table__head {
@@ -548,6 +570,20 @@ const dataTableMeta = computed(() => {
 .design-table__hint {
   font-size: 10px;
   color: #909399;
+}
+
+.design-table__cols {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.design-table__col {
+  padding: 2px 8px;
+  font-size: 11px;
+  color: #606266;
+  background: #f2f3f5;
+  border-radius: 3px;
 }
 
 .design-table__rows {
