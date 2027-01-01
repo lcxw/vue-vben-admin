@@ -811,7 +811,10 @@ function fillModel() {
     modelTableSelected.value = modelTables.value[0]?.tableModelId || '';
   const rows: Array<FormColumn & { sync?: boolean }> = [];
   detail.value.tables.forEach((t) => {
-    t.columns.forEach((c) => rows.push({ ...c, sync: true }));
+    // 后端列 VO 不带所在表 id（列挂在 tables[].columns 下），补回后概览按表过滤才有数据
+    t.columns.forEach((c) =>
+      rows.push({ ...c, sync: true, tableModelId: t.tableModelId }),
+    );
   });
   modelColumns.value = rows;
 }
