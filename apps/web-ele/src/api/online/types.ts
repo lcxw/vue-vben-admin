@@ -116,18 +116,50 @@ export const ONLINE_WIDGET_TYPES = [
   { label: '日期时间', value: 'datetime' },
   { label: '开关', value: 'switch' },
   { label: '分隔线', value: 'divider' },
+  { label: '单引用弹窗选择', value: 'refSelect' },
+  { label: '多引用多选弹窗', value: 'refMulti' },
+  { label: '树形选择（自关联上级）', value: 'refTree' },
+  { label: '人员选择', value: 'userSelect' },
+  { label: '部门选择', value: 'deptSelect' },
+  { label: '字典选择', value: 'dictSelect' },
 ] as const;
 
-export const ONLINE_FORM_STATUS = [
-  { label: '草稿', value: 0 },
-  { label: '已发布', value: 1 },
+/** 自动填充类型（R1/R2）：后端保存时统一落值，前端仅展示与预填 */
+export const AUTO_FILL_OPTIONS = [
+  { label: '无', value: '' },
+  { label: '创建人', value: 'CREATE_BY' },
+  { label: '创建人部门', value: 'CREATE_DEPT' },
+  { label: '申请人', value: 'APPLICANT' },
+  { label: '申请人部门', value: 'APPLICANT_DEPT' },
+  { label: '自动编码', value: 'AUTO_CODE' },
+  { label: '当前时间', value: 'CURRENT_TIME' },
 ] as const;
 
+/** 自动编码规则 JSON 形状（AUTO_CODE） */
+export interface AutoCodeRule {
+  prefix?: string;
+  dateFormat?: string;
+  seqLength?: number;
+  separator?: string;
+}
+
+/** 自动填充枚举 → 可读标签 */
+export function autoFillLabel(value?: string): string {
+  if (!value) return '';
+  return AUTO_FILL_OPTIONS.find((o) => o.value === value)?.label ?? value;
+}
+
+/** 控件类型 → 可读标签 */
 export function widgetTypeLabel(type?: string): string {
   return (
     ONLINE_WIDGET_TYPES.find((item) => item.value === type)?.label ?? type ?? ''
   );
 }
+
+export const ONLINE_FORM_STATUS = [
+  { label: '草稿', value: 0 },
+  { label: '已发布', value: 1 },
+] as const;
 
 // ---------------- 本期扩展：数据权限 / 工单 / 数据源 / 脚本 ----------------
 
@@ -336,6 +368,10 @@ export interface FormFieldModel {
   showOrder?: number;
   validationJson?: string;
   fieldKind?: string;
+  /** 自动填充枚举：CREATE_BY/CREATE_DEPT/APPLICANT/APPLICANT_DEPT/AUTO_CODE/CURRENT_TIME */
+  autoFill?: string;
+  /** 自动编码规则 JSON 字符串（AUTO_CODE），形状见 AutoCodeRule */
+  autoFillJson?: string;
 }
 
 /** 查询条件区配置 */
@@ -595,9 +631,12 @@ export const WIZARD_PAGE_TYPES = [
 // ==================== v3 表单运行时聚合（唯一运行时组件） ====================
 
 export interface FormOperation {
-  type: number; // 0新建 1编辑 2删除 10批量删除 30保存 31取消
+  type: number; // 0新建 1编辑 2删除 10批量删除 30保存 31取消 20详情 3导出 4导入 32提交流程
   name: string;
+  /** 绑定目标表单 Id（详情/编辑/弹窗打开等） */
   formId?: string;
+  /** 是否以弹窗（dialog）形式打开目标表单 */
+  dialog?: boolean;
   rowOperation?: boolean;
   enabled?: boolean;
   btnType?: string;
@@ -726,29 +765,26 @@ export interface FormRenderVo {
   permCodes?: Record<string, string>;
 }
 
-/** v6：在线表单发布请求（POST /online/form/publish） */
-export interface OnlineFormPublishV6Req {
-  /** 表单容器 Id（历史上字段名为 formId） */
+/** v7：在线表单发布请求（POST /online/form/publish）——发布解耦：不建菜单、不写角色权限 */
+export interface OnlineFormPublishReq {
   formId: string;
-  menuParentId?: string;
-  menuName?: string;
-  icon?: string;
-  entryViewId?: string;
-  sortable?: number;
-  /** 需生成的按钮动作，缺省 [view,add,edit,delete,export] */
-  actions?: string[];
-  /** 可选：发布时追加授权给这些角色（只追加不覆盖） */
-  roleIds?: string[];
 }
 
-/** v6：在线表单发布结果 */
-export interface OnlineFormPublishV6Result {
-  menuId: string;
-  /** 生成的按钮权限码（online:form:<pageCode>:<action>） */
-  permCodes: string[];
-  /** 实际追加授权的角色 Id */
-  grantedRoles: string[];
+/** v7：在线表单发布结果（R6：{pageId,pageCode,pageName,published,status,queryViewId}） */
+export interface OnlineFormPublishResult {
+  pageId?: string;
+  pageCode?: string;
+  pageName?: string;
+  published?: number;
+  status?: number;
+  /** 查询视图 Id（菜单绑定用） */
+  queryViewId?: string;
 }
+
+/** @deprecated v6 旧契约，保留兼容别名；新代码使用 OnlineFormPublishReq */
+export type OnlineFormPublishV6Req = OnlineFormPublishReq;
+/** @deprecated v6 旧契约，保留兼容别名；新代码使用 OnlineFormPublishResult */
+export type OnlineFormPublishV6Result = OnlineFormPublishResult;
 
 /** v6：运行时多种子表保存载荷：key = 从表表名(1:N) 或 桥接表名(M:N) */
 export type RunSubTablePayload = Record<string, Array<Record<string, unknown>>>;

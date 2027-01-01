@@ -1,5 +1,9 @@
 <script lang="ts" setup>
-import type { OnlineDictVO, SchemaTableVO } from '#/api/online';
+import type {
+  AutoCodeRule,
+  OnlineDictVO,
+  SchemaTableVO,
+} from '#/api/online';
 import type {
   ModelColumnV6,
   ModelEdgeV6,
@@ -7,13 +11,16 @@ import type {
 } from '#/api/online/modelV6';
 
 /** 表与字段 Tab：当前数据源下表模型 + 字段模型维护，支持从物理表反射导入。 */
-import { computed, ref, watch } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 
 import {
   ElButton,
   ElCheckbox,
   ElDialog,
+  ElForm,
+  ElFormItem,
   ElInput,
+  ElInputNumber,
   ElMessage,
   ElOption,
   ElSelect,
@@ -22,7 +29,11 @@ import {
   ElTag,
 } from 'element-plus';
 
-import { ONLINE_FILTER_TYPES, ONLINE_WIDGET_TYPES } from '#/api/online';
+import {
+  AUTO_FILL_OPTIONS,
+  ONLINE_FILTER_TYPES,
+  ONLINE_WIDGET_TYPES,
+} from '#/api/online';
 import { getSchemaTables, importTableModel } from '#/api/online/modeling';
 import {
   deleteTable,
@@ -51,12 +62,67 @@ const FIELD_KIND_OPTIONS = [
   { label: '更新时间', value: 'updateTime' },
 ];
 
+const DATE_FORMAT_OPTIONS = [
+  { label: 'yyyyMMdd', value: 'yyyyMMdd' },
+  { label: 'yyyyMM', value: 'yyyyMM' },
+  { label: 'yyyy', value: 'yyyy' },
+];
+
 const tables = ref<ModelTableV6[]>([]);
 const edges = ref<ModelEdgeV6[]>([]);
 const columns = ref<ModelColumnV6[]>([]);
 const currentTableId = ref('');
 const tablesLoading = ref(false);
 const columnsLoading = ref(false);
+
+// ---------------- 自动编码规则 ----------------
+
+const ruleDialogVisible = ref(false);
+const ruleTarget = ref<ModelColumnV6 | null>(null);
+const ruleForm = reactive<Required<AutoCodeRule>>({
+  prefix: '',
+  dateFormat: 'yyyyMMdd',
+  seqLength: 4,
+  separator: '-',
+});
+
+function parseAutoCodeRule(json?: string): AutoCodeRule {
+  if (!json) return {};
+  try {
+    return { ...(JSON.parse(json) as AutoCodeRule) };
+  } catch {
+    return {};
+  }
+}
+
+function onAutoFillChange(row: ModelColumnV6) {
+  // 非自动编码时清空规则 JSON，避免落脏数据
+  if (row.autoFill !== 'AUTO_CODE') row.autoFillJson = '';
+}
+
+function openRuleDialog(row: ModelColumnV6) {
+  ruleTarget.value = row;
+  const rule = parseAutoCodeRule(row.autoFillJson);
+  ruleForm.prefix = rule.prefix ?? '';
+  ruleForm.dateFormat = rule.dateFormat ?? 'yyyyMMdd';
+  ruleForm.seqLength = rule.seqLength ?? 4;
+  ruleForm.separator = rule.separator ?? '-';
+  ruleDialogVisible.value = true;
+}
+
+function applyRule() {
+  const row = ruleTarget.value;
+  if (!row) return;
+  const rule: AutoCodeRule = {
+    prefix: ruleForm.prefix,
+    dateFormat: ruleForm.dateFormat,
+    seqLength: Number(ruleForm.seqLength),
+    separator: ruleForm.separator,
+  };
+  row.autoFillJson = JSON.stringify(rule);
+  ruleDialogVisible.value = false;
+  ElMessage.success('自动编码规则已保存');
+}
 
 const importVisible = ref(false);
 const schemaOptions = ref<SchemaTableVO[]>([]);
@@ -343,6 +409,36 @@ function selectTable(row: ModelTableV6) {
             </ElSelect>
           </template>
         </ElTableColumn>
+        <ElTableColumn label="自动填充" width="150">
+          <template #default="{ row }">
+            <div class="autofill-cell">
+              <ElSelect
+                v-model="row.autoFill"
+                size="small"
+                clearable
+                placeholder="无"
+                class="w-full"
+                @change="onAutoFillChange(row as ModelColumnV6)"
+              >
+                <ElOption
+                  v-for="o in AUTO_FILL_OPTIONS"
+                  :key="o.value"
+                  :label="o.label"
+                  :value="o.value"
+                />
+              </ElSelect>
+              <ElButton
+                v-if="row.autoFill === 'AUTO_CODE'"
+                link
+                type="primary"
+                size="small"
+                @click="openRuleDialog(row as ModelColumnV6)"
+              >
+                规则
+              </ElButton>
+            </div>
+          </template>
+        </ElTableColumn>
         <ElTableColumn label="查询" width="64" align="center">
           <template #default="{ row }">
             <ElCheckbox
@@ -449,6 +545,44 @@ function selectTable(row: ModelTableV6) {
       </ElButton>
     </template>
   </ElDialog>
+
+  <ElDialog v-model="ruleDialogVisible" title="自动编码规则" width="440px">
+    <ElForm label-width="92px" label-position="left">
+      <ElFormItem label="前缀">
+        <ElInput v-model="ruleForm.prefix" placeholder="如 XM" />
+      </ElFormItem>
+      <ElFormItem label="日期格式">
+        <ElSelect v-model="ruleForm.dateFormat" class="w-full">
+          <ElOption
+            v-for="o in DATE_FORMAT_OPTIONS"
+            :key="o.value"
+            :label="o.label"
+            :value="o.value"
+          />
+        </ElSelect>
+      </ElFormItem>
+      <ElFormItem label="序号长度">
+        <ElInputNumber
+          v-model="ruleForm.seqLength"
+          :min="2"
+          :max="8"
+          controls-position="right"
+          class="w-full"
+        />
+      </ElFormItem>
+      <ElFormItem label="分隔符">
+        <ElInput v-model="ruleForm.separator" placeholder="默认 -" />
+      </ElFormItem>
+      <div class="field-tip">
+        示例：前缀 XM + yyyyMMdd + 4 位序号 + 分隔符 - →
+        XM-20270101-0001。序号按日/前缀取当日最大值 +1。
+      </div>
+    </ElForm>
+    <template #footer>
+      <ElButton @click="ruleDialogVisible = false">取消</ElButton>
+      <ElButton type="primary" @click="applyRule">保存规则</ElButton>
+    </template>
+  </ElDialog>
 </template>
 
 <style scoped>
@@ -494,5 +628,23 @@ function selectTable(row: ModelTableV6) {
   padding: 40px 0;
   color: var(--el-text-color-secondary);
   text-align: center;
+}
+
+.autofill-cell {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.autofill-cell .el-select {
+  flex: 1;
+  min-width: 0;
+}
+
+.field-tip {
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--el-text-color-secondary);
 }
 </style>

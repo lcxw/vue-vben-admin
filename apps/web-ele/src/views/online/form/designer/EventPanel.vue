@@ -25,7 +25,7 @@ const contextLabel = computed(() => {
       return '当前条件：form（全部条件值）、value（本条件值）';
     }
     case 'form': {
-      return '整张表单：rows / total（查询后）、form';
+      return '整张表单：form、rows / total（查询后）、user（当前用户）；生命周期 afterCreate/beforeSave/afterSave 等';
     }
     case 'leftTree': {
       return '左侧树：value（节点值）、form';
@@ -79,6 +79,7 @@ function test(code: string) {
     rows: [{ id: 1 }],
     total: 1,
     params: {},
+    user: { userId: '1', username: 'admin', realName: '管理员' },
     setValue: (k: string, v: any) =>
       logs.push(`setValue(${k}, ${JSON.stringify(v)})`),
     reload: () => logs.push('reload()'),

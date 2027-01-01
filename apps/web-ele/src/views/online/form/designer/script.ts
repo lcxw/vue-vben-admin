@@ -1,15 +1,21 @@
 import type { FormWidgetEvent } from '#/api/online/types';
 
 export interface ScriptScope {
-  /** 当前查询条件值对象（可直接读写） */
+  /** 当前表单/条件值对象（可直接读写） */
   form: Record<string, any>;
   /** 当前控件/树节点的值 */
   value?: any;
+  /** 变更前的旧值（change 事件） */
+  oldValue?: any;
+  /** 触发事件的字段列名 */
+  field?: string;
   /** 表格行、查询结果等上下文 */
   row?: any;
   params?: Record<string, any>;
   rows?: any[];
   total?: number;
+  /** 当前登录用户摘要 {userId, username, realName, departmentId, departmentName} */
+  user?: Record<string, any>;
   /** 修改某个条件值 */
   setValue: (field: string, value: any) => void;
   /** 立即重新查询 */
@@ -27,15 +33,18 @@ export interface ScriptScope {
   [key: string]: any;
 }
 
-/** 在受限作用域执行事件脚本；错误不会中断页面，统一打到控制台。 */
+/** 在受限作用域执行事件脚本；错误不会中断页面，统一打到控制台并 message.error。 */
 export function runScript(script: string | undefined, scope: ScriptScope): any {
   if (!script || !script.trim()) return undefined;
   try {
-     
     const fn = new Function('ctx', `with (ctx) {\n${script}\n}`);
     return fn(scope);
-  } catch (error) {
-    console.warn('[online-form] 事件脚本执行失败:', error, script);
+  } catch (error: any) {
+    console.error('[online-form] 事件脚本执行失败:', error, script);
+    const message = scope?.message;
+    if (typeof message === 'function') {
+      message?.(`脚本执行失败：${error?.message ?? error}`, 'error');
+    }
     return undefined;
   }
 }

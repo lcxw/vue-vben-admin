@@ -20,12 +20,31 @@ export type WidgetKind =
   | 'number'
   | 'numberRange'
   | 'radio'
+  | 'refMulti'
+  | 'refSelect'
+  | 'refTree'
   | 'select'
   | 'switch'
   | 'text'
   | 'textarea'
   | 'tree'
   | 'userSelect';
+
+/** 引用类控件配置（refSelect/refMulti/refTree），挂在 widget.props.refConfig */
+export interface RefConfig {
+  /** 目标表模型 Id */
+  refTableId?: string;
+  /** 目标表名 */
+  refTableName?: string;
+  /** 目标主键列 */
+  refPkColumn?: string;
+  /** 标签列（显示文本列） */
+  labelColumn?: string;
+  /** 树形父级列（refTree 用，默认 parent_id） */
+  parentColumn?: string;
+  /** 额外过滤条件 */
+  filters?: Record<string, unknown>;
+}
 
 export type SelectionKind =
   | 'column'
@@ -62,6 +81,10 @@ export interface DesignWidget {
   events: FormWidgetEvent[];
   styleConfig: FormWidgetStyle;
   options?: Array<{ label: string; value: any }>;
+  /** 自动填充枚举（CREATE_BY/CREATE_DEPT/APPLICANT/APPLICANT_DEPT/AUTO_CODE/CURRENT_TIME） */
+  autoFill?: string;
+  /** 自动编码规则 JSON 字符串（AUTO_CODE） */
+  autoFillJson?: string;
 }
 
 export interface TableColumnDesign {
@@ -79,6 +102,8 @@ export interface TableColumnDesign {
   className: string;
   styleConfig: FormWidgetStyle;
   events: FormWidgetEvent[];
+  autoFill?: string;
+  autoFillJson?: string;
 }
 
 export interface TableDesign {
@@ -269,6 +294,27 @@ export const WIDGET_CATALOG: Array<{
     desc: '布尔值',
   },
   {
+    kind: 'refSelect',
+    label: '单引用弹窗选择',
+    icon: '⌖',
+    group: '编辑控件',
+    desc: '弹窗选择一条关联记录',
+  },
+  {
+    kind: 'refMulti',
+    label: '多引用多选弹窗',
+    icon: '☰',
+    group: '编辑控件',
+    desc: '弹窗多选多条关联记录，逗号分隔存储',
+  },
+  {
+    kind: 'refTree',
+    label: '树形选择',
+    icon: '🌲',
+    group: '编辑控件',
+    desc: '自关联上级，树形弹窗选择',
+  },
+  {
     kind: 'divider',
     label: '分组标题',
     icon: '—',
@@ -307,6 +353,24 @@ export const EVENT_CATALOG: Record<
       desc: '值变化后执行，可联动其它条件或立即查询。',
       example: `// 例：选择部门后自动刷新\nif (value) reload();`,
     },
+    {
+      code: 'click',
+      label: '点击',
+      desc: '点击控件时执行。',
+      example: `// 例：点击时记录日志\nconsole.log('click', value);`,
+    },
+    {
+      code: 'blur',
+      label: '失去焦点',
+      desc: '控件失去焦点时执行。',
+      example: `// 例：离开时校验格式\nif (value && !/^\\d+$/.test(value)) message('请输入数字');`,
+    },
+    {
+      code: 'focus',
+      label: '获得焦点',
+      desc: '控件获得焦点时执行。',
+      example: `// 例：聚焦时清空占位\nconsole.log('focus');`,
+    },
   ],
   column: [
     {
@@ -326,8 +390,44 @@ export const EVENT_CATALOG: Record<
     {
       code: 'afterCreate',
       label: '表单创建后',
-      desc: '查询页初始化完成后执行一次。',
+      desc: '表单实例创建完成后执行一次（编辑页加载完成后触发）。',
       example: `// 例：默认只查本月\nform.createTime = [startOfMonth(), now()];`,
+    },
+    {
+      code: 'formCreated',
+      label: '表单初始化完成',
+      desc: '表单结构与控件挂载完成后执行，可初始化默认值。',
+      example: `// 例：初始化默认负责人\nif (!form.ownerId) setValue('ownerId', user.userId);`,
+    },
+    {
+      code: 'beforeLoadFormData',
+      label: '加载表单数据前',
+      desc: '编辑页拉取回显数据前执行，可改写查询条件。',
+      example: `// 例：加载前记录时间\nconsole.log('beforeLoadFormData');`,
+    },
+    {
+      code: 'afterLoadFormData',
+      label: '加载表单数据后',
+      desc: '回显数据加载完成后执行，可做数据联动。',
+      example: `// 例：回显后联动部门\nif (form.deptId) message('已载入');`,
+    },
+    {
+      code: 'beforeCommitFormData',
+      label: '提交数据前',
+      desc: '表单数据组装提交前执行，可补全/校验字段。',
+      example: `// 例：提交前补全备注\nform.remark = form.remark || '无';`,
+    },
+    {
+      code: 'beforeSave',
+      label: '保存前',
+      desc: '点击保存、提交前执行，返回 false 可阻断保存。',
+      example: `// 例：必填校验\nif (!form.projectName) { message('请填写项目名称'); return false; }`,
+    },
+    {
+      code: 'afterSave',
+      label: '保存后',
+      desc: '保存成功后执行，可提示或刷新。',
+      example: `// 例：保存后刷新列表\nmessage('保存成功'); reload();`,
     },
     {
       code: 'beforeQuery',
@@ -368,6 +468,24 @@ export const EVENT_CATALOG: Record<
       label: '值改变',
       desc: '字段值变化后执行。',
       example: `if (value === 'other') setValue('remark', '');`,
+    },
+    {
+      code: 'click',
+      label: '点击',
+      desc: '点击字段控件时执行。',
+      example: `console.log('click', value);`,
+    },
+    {
+      code: 'blur',
+      label: '失去焦点',
+      desc: '字段失去焦点时执行。',
+      example: `console.log('blur');`,
+    },
+    {
+      code: 'focus',
+      label: '获得焦点',
+      desc: '字段获得焦点时执行。',
+      example: `console.log('focus');`,
     },
   ],
 };
@@ -568,6 +686,8 @@ function normalizeWidget(
     events: Array.isArray(w.events) ? w.events : [],
     styleConfig: w.styleConfig ?? {},
     options: w.options,
+    autoFill: w.autoFill || model?.autoFill,
+    autoFillJson: w.autoFillJson || model?.autoFillJson,
   };
 }
 
@@ -589,6 +709,8 @@ function normalizeColumn(c: FormFieldModel, index: number): TableColumnDesign {
     className: c.className || '',
     styleConfig: c.styleConfig ?? {},
     events: Array.isArray(c.events) ? c.events : [],
+    autoFill: c.autoFill,
+    autoFillJson: c.autoFillJson,
   };
 }
 
@@ -739,6 +861,8 @@ function widgetJson(w: DesignWidget) {
     isForm: true,
     showOrder: 0,
     options: w.options,
+    autoFill: w.autoFill || undefined,
+    autoFillJson: w.autoFillJson || undefined,
   };
 }
 
@@ -762,5 +886,7 @@ function columnJson(c: TableColumnDesign) {
     events: c.events,
     isList: true,
     showOrder: 0,
+    autoFill: c.autoFill || undefined,
+    autoFillJson: c.autoFillJson || undefined,
   };
 }

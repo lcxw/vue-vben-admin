@@ -372,7 +372,7 @@ async function submitEdit() {
 }
 
 function onPublish(row: any) {
-  // 发布配置（菜单/入口视图/动作/角色）统一在向导第 4 步完成
+  // 发布在向导第 4 步完成；菜单与角色授权在 系统管理 中另行配置
   router.push({
     path: '/online/form/design',
     query: { formId: row.formId, step: '4' },

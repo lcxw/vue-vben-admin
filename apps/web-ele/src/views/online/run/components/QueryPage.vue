@@ -220,6 +220,12 @@ function optionsFor(widget: DesignWidget) {
   return widget.options || [];
 }
 
+/** 查询条件区：引用弹窗类控件不具备编辑页上下文，降级为普通输入（按 id/关键字过滤）。 */
+const PLAIN_FILTER_TYPES = new Set(['refMulti', 'refSelect', 'refTree']);
+function isPlainFilter(widget: DesignWidget): boolean {
+  return PLAIN_FILTER_TYPES.has(String(widget.widgetType));
+}
+
 function defaultFor(widget: DesignWidget) {
   if (widget.filterType === 3 || widget.filterType === 4 || widget.dictMultiple)
     return [];
@@ -281,6 +287,10 @@ async function doQuery(resetPage = true) {
     selectedRows.value = [];
     await nextTick();
     gridApi.grid?.clearCheckboxRow?.();
+    // vxe 的 treeConfig.expandAll 在异步数据回填后不总是生效，数据落表后显式展开一次
+    if (designDoc.value.table.tree && designDoc.value.table.treeExpandAll !== false) {
+      (gridApi.grid as any)?.setAllTreeExpand?.(true);
+    }
     fireEvent(
       designDoc.value.formEventList,
       'afterQuery',
@@ -615,11 +625,21 @@ onMounted(async () => {
             }"
             class="filter-item"
           >
+            <ElInput
+              v-if="isPlainFilter(widget)"
+              v-model="filters[widget.field]"
+              :placeholder="widget.label"
+              clearable
+              @keyup.enter="onSearch"
+              @change="(value: any) => onConditionChange(widget, value)"
+            />
             <RunWidget
+              v-else
               v-model="filters[widget.field]"
               :disabled="conditionDisabled(widget)"
               :options="optionsFor(widget)"
               :widget="widget"
+              :form-id="render.formId"
               @change="(value: any) => onConditionChange(widget, value)"
             />
           </ElFormItem>
@@ -643,11 +663,21 @@ onMounted(async () => {
             }"
             class="filter-item"
           >
+            <ElInput
+              v-if="isPlainFilter(widget)"
+              v-model="filters[widget.field]"
+              :placeholder="widget.label"
+              clearable
+              @keyup.enter="onSearch"
+              @change="(value: any) => onConditionChange(widget, value)"
+            />
             <RunWidget
+              v-else
               v-model="filters[widget.field]"
               :disabled="conditionDisabled(widget)"
               :options="optionsFor(widget)"
               :widget="widget"
+              :form-id="render.formId"
               @change="(value: any) => onConditionChange(widget, value)"
             />
           </ElFormItem>

@@ -2,6 +2,7 @@
 import type {
   DesignWidget,
   FormDesignDoc,
+  RefConfig,
   TableColumnDesign,
   WidgetKind,
 } from './types';
@@ -11,6 +12,8 @@ import type {
   FormOperation,
   OnlineDictVO,
 } from '#/api/online/types';
+
+import { autoFillLabel } from '#/api/online/types';
 
 import { computed } from 'vue';
 
@@ -45,7 +48,11 @@ const OPERATION_TYPES = [
   { label: '批量删除（顶部）', value: 10, row: false, name: '批量删除' },
   { label: '详情（行）', value: 20, row: true, name: '详情' },
   { label: '导出（顶部）', value: 3, row: false, name: '导出' },
+  { label: '导入（顶部）', value: 4, row: false, name: '导入' },
+  { label: '提交流程（顶部）', value: 32, row: false, name: '提交流程' },
 ] as const;
+
+const REF_WIDGETS = ['refMulti', 'refSelect', 'refTree'];
 
 const isQuery = computed(() => [1, 2].includes(props.doc.viewType));
 
@@ -54,6 +61,32 @@ const widget = computed<DesignWidget | undefined>(() =>
     ? props.doc.widgetList.find((w) => w.key === props.selection.key)
     : undefined,
 );
+
+/** 当前控件绑定的字段模型（用于展示自动填充等只读信息） */
+const widgetModel = computed<FormFieldModel | undefined>(() =>
+  props.columns.find(
+    (c) => c.fieldKey === widget.value?.field || c.column === widget.value?.column,
+  ),
+);
+
+const isRefWidget = computed(() =>
+  widget.value ? REF_WIDGETS.includes(widget.value.widgetType) : false,
+);
+
+/** 引用配置（挂在 widget.props.refConfig，缺失时惰性创建） */
+function refConfig(): RefConfig {
+  const w = widget.value;
+  if (!w) return {};
+  if (!w.props.refConfig || typeof w.props.refConfig !== 'object') {
+    w.props.refConfig = {};
+  }
+  return w.props.refConfig as RefConfig;
+}
+
+const autoFillText = computed(() => {
+  const code = widget.value?.autoFill || widgetModel.value?.autoFill;
+  return autoFillLabel(code);
+});
 const column = computed<TableColumnDesign | undefined>(() =>
   props.selection.kind === 'column'
     ? props.doc.table.columns.find((c) => c.key === props.selection.key)
@@ -303,6 +336,11 @@ function removeTableOp(index: number) {
               <span>折叠到「更多条件」</span>
               <ElSwitch v-model="widget.advanced" size="small" />
             </div>
+            <ElFormItem v-if="autoFillText" label="自动填充">
+              <div class="field-tip">
+                该字段由后端按「{{ autoFillText }}」自动填充，运行期不可手工覆盖。
+              </div>
+            </ElFormItem>
           </ElForm>
         </ElCollapseItem>
 
@@ -405,6 +443,51 @@ function removeTableOp(index: number) {
                 @update:model-value="updateOptions"
               />
             </ElFormItem>
+          </ElForm>
+        </ElCollapseItem>
+
+        <ElCollapseItem v-if="isRefWidget" name="ref" title="引用配置">
+          <ElForm label-position="top" size="small" class="prop-form">
+            <ElFormItem label="目标表名">
+              <ElInput
+                :model-value="refConfig().refTableName"
+                placeholder="如 biz_bank"
+                @update:model-value="(v: string) => (refConfig().refTableName = v)"
+              />
+            </ElFormItem>
+            <ElFormItem label="目标主键列">
+              <ElInput
+                :model-value="refConfig().refPkColumn"
+                placeholder="如 id"
+                @update:model-value="(v: string) => (refConfig().refPkColumn = v)"
+              />
+            </ElFormItem>
+            <ElFormItem label="标签列（显示文本）">
+              <ElInput
+                :model-value="refConfig().labelColumn"
+                placeholder="如 bank_name"
+                @update:model-value="(v: string) => (refConfig().labelColumn = v)"
+              />
+            </ElFormItem>
+            <ElFormItem
+              v-if="widget?.widgetType === 'refTree'"
+              label="树形父级列"
+            >
+              <ElInput
+                :model-value="refConfig().parentColumn || 'parent_id'"
+                placeholder="默认 parent_id"
+                @update:model-value="(v: string) => (refConfig().parentColumn = v)"
+              />
+            </ElFormItem>
+            <div class="field-tip">
+              {{
+                widget?.widgetType === 'refMulti'
+                  ? '多选结果以逗号分隔存储，弹窗支持多选回显。'
+                  : widget?.widgetType === 'refTree'
+                    ? '自关联上级字段，弹窗按树结构选择。'
+                    : '弹窗选择一条关联记录，保存外键 id。'
+              }}
+            </div>
           </ElForm>
         </ElCollapseItem>
       </ElCollapse>
@@ -625,8 +708,24 @@ function removeTableOp(index: number) {
             ×
           </button>
         </div>
+        <div
+          v-for="(op, index) in doc.table.operationList"
+          :key="`op-meta-${op.type}_${index}`"
+          class="op-meta"
+        >
+          <div class="op-meta-field">
+            <span>弹窗打开</span>
+            <ElSwitch v-model="op.dialog" size="small" />
+          </div>
+          <ElInput
+            v-model="op.formId"
+            size="small"
+ class="op-meta-input"
+            placeholder="绑定目标表单 Id（详情/编辑）"
+          />
+        </div>
         <div v-if="!doc.table.operationList.length" class="op-empty">
-          还没有操作按钮，点「添加」配置新建/编辑/删除/批量删除。
+          还没有操作按钮，点「添加」配置新建/编辑/详情/删除/导出/导入/提交流程。
         </div>
       </div>
     </template>
@@ -1008,6 +1107,27 @@ function removeTableOp(index: number) {
 }
 
 .op-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.op-meta {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: -2px 6px 4px;
+}
+
+.op-meta-field {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 11px;
+  color: #606266;
+  white-space: nowrap;
+}
+
+.op-meta-input {
   flex: 1;
   min-width: 0;
 }

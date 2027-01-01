@@ -1,7 +1,8 @@
 <script lang="ts" setup>
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 
 import {
+  ElButton,
   ElCheckbox,
   ElCheckboxGroup,
   ElDatePicker,
@@ -14,6 +15,12 @@ import {
   ElSwitch,
 } from 'element-plus';
 
+import type { RefMeta } from '../../run/meta';
+import { joinCsv, joinLabels, splitCsv } from '../../run/meta';
+import RefDialog from '../../run/components/RefDialog.vue';
+import RefTreeDialog from '../../run/components/RefTreeDialog.vue';
+import UserSelect from '../../run/components/UserSelect.vue';
+
 const props = withDefaults(
   defineProps<{
     disabled?: boolean;
@@ -21,21 +28,33 @@ const props = withDefaults(
     options?: Array<{ label: string; value: any }>;
     preview?: boolean;
     widget: any;
+    /** 引用目标元数据（目标表/主键/显示列/过滤条件），由运行时页面解析 */
+    meta?: RefMeta;
+    /** 当前表单 id（lookup/tree/userLookup 接口入参） */
+    formId?: string;
+    /** 回显标签（来自 detail _labels），无匹配选项时兜底展示 */
+    displayLabel?: string;
+    /** 编辑态当前记录主键（refTree 排除自己用） */
+    excludeId?: any;
   }>(),
   {
     disabled: false,
     modelValue: undefined,
     options: () => [],
     preview: false,
+    meta: () => ({}),
+    formId: '',
+    displayLabel: '',
+    excludeId: undefined,
   },
 );
 
 const emit = defineEmits<{
-  change: [value: any];
+  change: [value: any, extra?: any];
   'update:modelValue': [value: any];
 }>();
 
-const type = computed(() => props.widget?.widgetType || 'input');
+const type = computed(() => props.widget?.widgetType || props.widget?.type || 'input');
 const propsCfg = computed(() => props.widget?.props || {});
 const isDisabled = computed(() => props.disabled || props.preview);
 const isSelect = computed(
@@ -55,11 +74,40 @@ const placeholder = computed(() => {
   return text;
 });
 
+// ---- v7 新增控件类型 ----
+const isRefSelect = computed(() => type.value === 'refSelect');
+const isRefMulti = computed(() => type.value === 'refMulti');
+const isRefTree = computed(() => type.value === 'refTree');
+const isUserSelect = computed(
+  () => type.value === 'userSelect' || type.value === 'deptSelect',
+);
+
+/** 展示文本（引用/树/多选）；值存 id/CSV，展示 label 不进入提交值。 */
+const displayText = ref(props.displayLabel || '');
+
+watch(
+  () => props.displayLabel,
+  (v) => {
+    if (v !== undefined) displayText.value = v;
+  },
+);
+watch(
+  () => props.modelValue,
+  (v) => {
+    if (v === undefined || v === null || v === '') displayText.value = '';
+  },
+);
+
+/** 引用/树选择刚产生的展示标签，随 change 事件透传给父级（用于表格行 _labels 展示）。 */
+let pendingLabel: string | undefined;
+
 const value = computed<any>({
   get: () => props.modelValue,
   set: (v) => {
     emit('update:modelValue', v);
-    emit('change', v);
+    const extra = pendingLabel === undefined ? undefined : { label: pendingLabel };
+    pendingLabel = undefined;
+    emit('change', v, extra);
   },
 });
 
@@ -97,17 +145,139 @@ const valueFormat = computed(() => {
     ? 'YYYY-MM-DD HH:mm:ss'
     : 'YYYY-MM-DD';
 });
+
+// ---- 引用选择弹窗状态 ----
+const refDialogVisible = ref(false);
+const treeDialogVisible = ref(false);
+
+function openRefDialog() {
+  if (isDisabled.value) return;
+  refDialogVisible.value = true;
+}
+function openTreeDialog() {
+  if (isDisabled.value) return;
+  treeDialogVisible.value = true;
+}
+
+function onRefConfirm(payload: { ids: string[]; labels: string[] }) {
+  if (isRefMulti.value) {
+    const label = joinLabels(payload.labels);
+    pendingLabel = label;
+    value.value = joinCsv(payload.ids);
+    displayText.value = label;
+  } else {
+    const label = payload.labels[0] ?? '';
+    pendingLabel = label;
+    value.value = payload.ids[0] ?? '';
+    displayText.value = label;
+  }
+}
+
+function onTreeConfirm(payload: { id: string; label: string }) {
+  pendingLabel = payload.label;
+  value.value = payload.id;
+  displayText.value = payload.label;
+}
+
+function clearRef() {
+  pendingLabel = '';
+  value.value = '';
+  displayText.value = '';
+}
+
+function selectedIds(): string[] {
+  return splitCsv(props.modelValue);
+}
+
+function onUserChange(val: string, row?: any) {
+  // 用户控件值变更后由父级按 userId 联动申请人部门；row 为选中用户摘要，一并透传。
+  emit('change', val, row);
+}
+
+const refTitle = computed(
+  () => props.meta?.title || props.widget?.label || '选择',
+);
 </script>
 
 <template>
   <div class="lunar-run-widget" :class="{ 'is-preview': preview }">
+    <!-- v7：单选引用弹窗 -->
+    <div v-if="isRefSelect" class="lunar-ref">
+      <ElInput
+        :model-value="displayText || String(modelValue ?? '')"
+        :placeholder="placeholder || `点击选择${refTitle}`"
+        readonly
+        :disabled="isDisabled"
+        @click="openRefDialog"
+      />
+      <ElButton v-if="!isDisabled" size="small" type="primary" plain @click="openRefDialog">
+        选择
+      </ElButton>
+      <ElButton
+        v-if="!isDisabled && modelValue"
+        size="small"
+        @click="clearRef"
+      >
+        清空
+      </ElButton>
+    </div>
+
+    <!-- v7：多选引用弹窗（值 CSV，展示顿号拼接） -->
+    <div v-else-if="isRefMulti" class="lunar-ref">
+      <ElInput
+        :model-value="displayText || String(modelValue ?? '')"
+        :placeholder="placeholder || `点击选择${refTitle}`"
+        readonly
+        :disabled="isDisabled"
+        @click="openRefDialog"
+      />
+      <ElButton v-if="!isDisabled" size="small" type="primary" plain @click="openRefDialog">
+        选择
+      </ElButton>
+      <ElButton
+        v-if="!isDisabled && modelValue"
+        size="small"
+        @click="clearRef"
+      >
+        清空
+      </ElButton>
+    </div>
+
+    <!-- v7：树形选择弹窗（自关联上级） -->
+    <div v-else-if="isRefTree" class="lunar-ref">
+      <ElInput
+        :model-value="displayText || String(modelValue ?? '')"
+        :placeholder="placeholder || '点击选择上级'"
+        readonly
+        :disabled="isDisabled"
+        @click="openTreeDialog"
+      />
+      <ElButton v-if="!isDisabled" size="small" type="primary" plain @click="openTreeDialog">
+        选择
+      </ElButton>
+      <ElButton
+        v-if="!isDisabled && modelValue"
+        size="small"
+        @click="clearRef"
+      >
+        清空
+      </ElButton>
+    </div>
+
+    <!-- v7：人员远程搜索 -->
+    <UserSelect
+      v-else-if="isUserSelect"
+      :model-value="modelValue"
+      :form-id="formId"
+      :disabled="isDisabled"
+      :label="displayLabel"
+      :placeholder="placeholder"
+      @update:model-value="(v) => (value = v)"
+      @change="onUserChange"
+    />
+
     <ElInput
-      v-if="
-        type === 'input' ||
-        type === 'userSelect' ||
-        type === 'deptSelect' ||
-        noSelectOptions
-      "
+      v-else-if="type === 'input' || noSelectOptions"
       v-model="value"
       :disabled="isDisabled"
       :placeholder="placeholder"
@@ -173,7 +343,7 @@ const valueFormat = computed(() => {
     />
 
     <ElSelect
-      v-else-if="type === 'select' || type === 'dictSelect' || type === 'tree'"
+      v-else-if="isSelect"
       v-model="value"
       :disabled="isDisabled"
       :multiple="props.widget?.dictMultiple || propsCfg.multiple"
@@ -234,6 +404,31 @@ const valueFormat = computed(() => {
       :disabled="isDisabled"
       :placeholder="placeholder"
     />
+
+    <!-- 引用单选/多选弹窗 -->
+    <RefDialog
+      v-if="isRefSelect || isRefMulti"
+      v-model="refDialogVisible"
+      :form-id="formId"
+      :meta="meta"
+      :multiple="isRefMulti"
+      :title="refTitle"
+      :selected="selectedIds()"
+      @confirm="onRefConfirm"
+    />
+
+    <!-- 树形选择弹窗 -->
+    <RefTreeDialog
+      v-if="isRefTree"
+      v-model="treeDialogVisible"
+      :form-id="formId"
+      :meta="meta"
+      :exclude-id="excludeId"
+      :selected-id="modelValue"
+      :title="refTitle"
+      @confirm="onTreeConfirm"
+      @clear="clearRef"
+    />
   </div>
 </template>
 
@@ -244,6 +439,16 @@ const valueFormat = computed(() => {
 
 .w-full {
   width: 100%;
+}
+
+.lunar-ref {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+}
+
+.lunar-ref .el-input {
+  flex: 1;
 }
 
 .lunar-range {

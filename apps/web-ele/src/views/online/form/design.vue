@@ -27,7 +27,7 @@ import type {
   FormWidgetEvent,
   OnlineDictVO,
 } from '#/api/online/types';
-import type { SystemRole } from '#/api/system/role';
+import { autoFillLabel, ONLINE_WIDGET_TYPES } from '#/api/online/types';
 
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -35,13 +35,11 @@ import { useRoute, useRouter } from 'vue-router';
 import {
   ElButton,
   ElCheckbox,
-  ElCheckboxGroup,
   ElDialog,
   ElDrawer,
   ElForm,
   ElFormItem,
   ElInput,
-  ElInputNumber,
   ElMessage,
   ElOption,
   ElSelect,
@@ -57,8 +55,6 @@ import {
   addFormTables,
   deleteFormRelation,
   getFormDetail,
-  getFormMenuOptions,
-  listRoles,
   publishForm,
   removeFormTable,
   saveFormFields,
@@ -264,49 +260,19 @@ async function adoptSuggestion(s: RelationSuggestion) {
   await loadSuggestions();
 }
 
-// ---------------- Step4 权限与发布 ----------------
+// ---------------- Step4 发布 ----------------
 
-const ACTION_OPTIONS = [
-  { label: '查看', value: 'view' },
-  { label: '新增', value: 'add' },
-  { label: '编辑', value: 'edit' },
-  { label: '删除', value: 'delete' },
-  { label: '导出', value: 'export' },
-  { label: '导入', value: 'import' },
-] as const;
+const publishResult = ref<{
+  pageId?: string;
+  pageCode?: string;
+  pageName?: string;
+  published?: number;
+  status?: number;
+  queryViewId?: string;
+} | null>(null);
 
-const roles = ref<SystemRole[]>([]);
-const menuOptions = ref<Array<{ id: string; name: string }>>([]);
-const publishModel = reactive({
-  menuName: '',
-  menuParentId: 'ui-menu-online',
-  icon: '',
-  entryViewId: '',
-  sortable: 0,
-  actions: ['view', 'add', 'edit', 'delete', 'export'] as string[],
-  roleIds: [] as string[],
-});
-
-async function loadPublishDefaults() {
-  const d = detail.value;
-  if (!d) return;
-  publishModel.menuName = d.formName || '';
-  publishModel.icon = d.icon || '';
-  publishModel.entryViewId =
-    d.defaultViewId ||
-    views.value.find((v) => v.viewType === 1)?.viewId ||
-    views.value[0]?.viewId ||
-    '';
-  try {
-    menuOptions.value = await getFormMenuOptions();
-  } catch {
-    menuOptions.value = [];
-  }
-  try {
-    roles.value = await listRoles();
-  } catch {
-    roles.value = [];
-  }
+function loadPublishDefaults() {
+  publishResult.value = null;
 }
 
 type TagType = 'danger' | 'info' | 'primary' | 'success' | 'warning';
@@ -830,6 +796,8 @@ async function saveModelFields() {
       saveFormFields(
         formId.value,
         modelColumns.value.map((c) => ({
+          autoFill: c.autoFill || '',
+          autoFillJson: c.autoFillJson || '',
           columnComment: c.columnComment,
           columnModelId: c.columnModelId,
           dictCode: c.dictCode ?? '',
@@ -936,21 +904,8 @@ function columnsOfTable(tableId: string) {
 async function submitPublish() {
   if (!detail.value) return;
   try {
-    const result = await publishForm({
-      actions: publishModel.actions,
-      entryViewId: publishModel.entryViewId || undefined,
-      formId: formId.value,
-      icon: publishModel.icon || undefined,
-      menuName: publishModel.menuName || undefined,
-      menuParentId: publishModel.menuParentId || undefined,
-      roleIds: publishModel.roleIds,
-      sortable: publishModel.sortable,
-    });
-    const permCount = (result?.permCodes || []).length;
-    ElMessage.success(
-      `已发布，菜单 ${result?.menuId || ''}，生成 ${permCount} 个按钮权限码；可在 系统管理→角色→分配权限 中勾选菜单授权`,
-    );
-    await load();
+    const result = await publishForm({ formId: formId.value });
+    publishResult.value = result || null;
   } catch (error) {
     console.error('[online] publish failed', error);
   }
@@ -961,7 +916,10 @@ async function onUnpublish() {
     () => unpublishForm(formId.value),
     '已取消发布',
   );
-  if (ok) await load();
+  if (ok) {
+    publishResult.value = null;
+    await load();
+  }
 }
 
 function fieldBadge(field: FormFieldModel, flag: 'form' | 'list' | 'query') {
@@ -1033,7 +991,7 @@ onMounted(() => {
         <ElStep title="基础信息" @click="goStep(1)" />
         <ElStep title="数据模型" @click="goStep(2)" />
         <ElStep title="页面设计" @click="goStep(3)" />
-        <ElStep title="权限与发布" @click="goStep(4)" />
+        <ElStep title="发布" @click="goStep(4)" />
       </ElSteps>
     </div>
 
@@ -1143,17 +1101,24 @@ onMounted(() => {
             <ElInput v-model="row.columnComment" size="small" />
           </template>
         </ElTableColumn>
-        <ElTableColumn label="控件" width="120">
+        <ElTableColumn label="控件" width="150">
           <template #default="{ row }">
-            <ElSelect v-model="row.widgetType" size="small">
-              <ElOption label="输入框" value="input" />
-              <ElOption label="文本域" value="textarea" />
-              <ElOption label="数字" value="number" />
-              <ElOption label="日期" value="date" />
-              <ElOption label="日期时间" value="datetime" />
-              <ElOption label="开关" value="switch" />
-              <ElOption label="下拉" value="select" />
+            <ElSelect v-model="row.widgetType" size="small" class="w-full">
+              <ElOption
+                v-for="w in ONLINE_WIDGET_TYPES"
+                :key="w.value"
+                :label="w.label"
+                :value="w.value"
+              />
             </ElSelect>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="自动填充" width="110">
+          <template #default="{ row }">
+            <ElTag v-if="row.autoFill" size="small" type="info">
+              {{ autoFillLabel(row.autoFill) }}
+            </ElTag>
+            <span v-else class="model-hint">-</span>
           </template>
         </ElTableColumn>
         <ElTableColumn label="字典" width="140">
@@ -1593,7 +1558,7 @@ onMounted(() => {
       </aside>
     </div>
 
-    <!-- Step4 权限与发布 -->
+    <!-- Step4 发布 -->
     <div v-show="currentStep === 4" class="wizard-panel">
       <div class="publish-status">
         <ElTag
@@ -1603,80 +1568,34 @@ onMounted(() => {
           {{ statusLabel() }}
         </ElTag>
         <span v-if="detail?.published === 1" class="model-hint">
-          已发布，重新发布会更新菜单与按钮权限；取消发布后菜单停用。
+          已发布；取消发布仅停用入口，不会删除菜单或角色权限配置。
         </span>
       </div>
-      <ElForm label-width="92px" class="wizard-form">
-        <ElFormItem label="菜单名称">
-          <ElInput v-model="publishModel.menuName" placeholder="菜单展示名称" />
-        </ElFormItem>
-        <ElFormItem label="上级目录">
-          <ElSelect
-            v-model="publishModel.menuParentId"
-            clearable
-            class="w-full"
-          >
-            <ElOption
-              v-for="m in menuOptions"
-              :key="m.id"
-              :label="m.name"
-              :value="m.id"
-            />
-          </ElSelect>
-        </ElFormItem>
-        <ElFormItem label="入口视图">
-          <ElSelect v-model="publishModel.entryViewId" class="w-full">
-            <ElOption
-              v-for="v in views"
-              :key="v.viewId"
-              :label="`${viewTypeLabel(v.viewType)} · ${v.viewName}`"
-              :value="v.viewId"
-            />
-          </ElSelect>
-        </ElFormItem>
-        <ElFormItem label="菜单图标">
-          <ElInput
-            v-model="publishModel.icon"
-            placeholder="图标标识，如 icon-user"
-          />
-        </ElFormItem>
-        <ElFormItem label="排序">
-          <ElInputNumber
-            v-model="publishModel.sortable"
-            :min="0"
-            :max="999"
-            class="w-full"
-          />
-        </ElFormItem>
-        <ElFormItem label="按钮动作">
-          <ElCheckboxGroup v-model="publishModel.actions">
-            <ElCheckbox
-              v-for="a in ACTION_OPTIONS"
-              :key="a.value"
-              :value="a.value"
-            >
-              {{ a.label }}
-            </ElCheckbox>
-          </ElCheckboxGroup>
-        </ElFormItem>
-        <ElFormItem label="授权角色">
-          <ElSelect
-            v-model="publishModel.roleIds"
-            multiple
-            clearable
-            filterable
-            class="w-full"
-            placeholder="可选；发布时追加授权给所选角色"
-          >
-            <ElOption
-              v-for="r in roles"
-              :key="r.id"
-              :label="r.name || r.code || r.id"
-              :value="r.id"
-            />
-          </ElSelect>
-        </ElFormItem>
-        <ElFormItem>
+
+      <div class="wizard-form">
+        <div v-if="publishResult?.pageCode" class="publish-result">
+          <div class="result-row">
+            <span>页面编码</span>
+            <span class="mono">{{ publishResult.pageCode }}</span>
+          </div>
+          <div v-if="publishResult.pageName" class="result-row">
+            <span>页面名称</span>
+            <span>{{ publishResult.pageName }}</span>
+          </div>
+          <div v-if="publishResult.queryViewId" class="result-row">
+            <span>查询视图 Id</span>
+            <span class="mono">{{ publishResult.queryViewId }}</span>
+          </div>
+        </div>
+
+        <div
+          v-if="detail?.published === 1 || publishResult?.published === 1"
+          class="publish-guide"
+        >
+          发布成功。请前往 系统管理 → 菜单管理 新建类型为「在线表单」的菜单并关联本表单，再到 系统管理 → 角色管理 → 分配权限 为角色授权，用户才能看到入口。
+        </div>
+
+        <div class="publish-actions">
           <ElButton
             v-if="has('online:form:publish')"
             type="success"
@@ -1692,8 +1611,8 @@ onMounted(() => {
             取消发布
           </ElButton>
           <ElButton @click="goStep(3)">上一步：页面设计</ElButton>
-        </ElFormItem>
-      </ElForm>
+        </div>
+      </div>
     </div>
 
     <!-- 建模抽屉 -->
@@ -1741,17 +1660,24 @@ onMounted(() => {
               <ElInput v-model="row.columnComment" size="small" />
             </template>
           </ElTableColumn>
-          <ElTableColumn label="控件" width="120">
+          <ElTableColumn label="控件" width="150">
             <template #default="{ row }">
-              <ElSelect v-model="row.widgetType" size="small">
-                <ElOption label="输入框" value="input" />
-                <ElOption label="文本域" value="textarea" />
-                <ElOption label="数字" value="number" />
-                <ElOption label="日期" value="date" />
-                <ElOption label="日期时间" value="datetime" />
-                <ElOption label="开关" value="switch" />
-                <ElOption label="下拉" value="select" />
+              <ElSelect v-model="row.widgetType" size="small" class="w-full">
+                <ElOption
+                  v-for="w in ONLINE_WIDGET_TYPES"
+                  :key="w.value"
+                  :label="w.label"
+                  :value="w.value"
+                />
               </ElSelect>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn label="自动填充" width="110">
+            <template #default="{ row }">
+              <ElTag v-if="row.autoFill" size="small" type="info">
+                {{ autoFillLabel(row.autoFill) }}
+              </ElTag>
+              <span v-else class="model-hint">-</span>
             </template>
           </ElTableColumn>
           <ElTableColumn label="字典" width="140">
@@ -2741,6 +2667,46 @@ onMounted(() => {
   gap: 10px;
   align-items: center;
   margin-bottom: 14px;
+}
+
+.publish-result {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  background: #f6f9fc;
+  border: 1px solid #e4e7ed;
+  border-radius: 6px;
+}
+
+.result-row {
+  display: flex;
+  gap: 16px;
+  font-size: 12px;
+  color: #606266;
+}
+
+.result-row span:first-child {
+  flex: none;
+  width: 80px;
+  color: #909399;
+}
+
+.publish-guide {
+  padding: 12px 14px;
+  margin-bottom: 16px;
+  font-size: 12px;
+  line-height: 20px;
+  color: #409eff;
+  background: #ecf5ff;
+  border: 1px dashed #a0cfff;
+  border-radius: 6px;
+}
+
+.publish-actions {
+  display: flex;
+  gap: 10px;
 }
 
 .flex-1 {

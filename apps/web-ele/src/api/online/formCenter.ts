@@ -5,14 +5,11 @@
  */
 import type {
   FormRenderVo,
-  OnlineFormPublishV6Req,
-  OnlineFormPublishV6Result,
+  OnlineFormPublishReq,
+  OnlineFormPublishResult,
 } from './types';
 
-import type { SystemRole } from '#/api/system/role';
-
 import { requestClient } from '#/api/request';
-import { getAllRoles } from '#/api/system/role';
 
 export interface FormSummary {
   categoryId?: string;
@@ -62,6 +59,8 @@ export interface FormColumn {
   showOrder?: number;
   tableModelId?: string;
   widgetType?: string;
+  autoFill?: string;
+  autoFillJson?: string;
 }
 
 export interface FormTable {
@@ -142,8 +141,8 @@ export interface CreateFormReq {
   remark?: string;
 }
 
-/** v6 发布请求/响应类型见 `api/online/types.ts`：OnlineFormPublishV6Req / OnlineFormPublishV6Result */
-export type { OnlineFormPublishV6Req, OnlineFormPublishV6Result };
+/** v7 发布请求/响应类型见 `api/online/types.ts`：OnlineFormPublishReq / OnlineFormPublishResult */
+export type { OnlineFormPublishReq, OnlineFormPublishResult };
 
 // ---------------- 列表 / 新建 ----------------
 
@@ -283,27 +282,18 @@ export function syncFormViews(data: {
 // ---------------- 发布 ----------------
 
 export function publishForm(
-  data: OnlineFormPublishV6Req,
-): Promise<OnlineFormPublishV6Result> {
-  // 发布需串行调用系统侧权限接口（建菜单+按钮+授权），耗时可能超过默认 10s 超时，单独放宽到 60s
-  return requestClient.post('/online/form/publish', data, {
-    timeout: 60_000,
+  data: OnlineFormPublishReq,
+): Promise<OnlineFormPublishResult> {
+  // 发布解耦：只做校验并置 published/status，不建菜单、不写角色权限。
+  return requestClient.post<OnlineFormPublishResult>('/online/form/publish', data);
+}
+
+export function unpublishForm(
+  formId: string,
+): Promise<OnlineFormPublishResult> {
+  return requestClient.post<OnlineFormPublishResult>('/online/form/unpublish', {
+    formId,
   });
-}
-
-export function unpublishForm(formId: string): Promise<unknown> {
-  return requestClient.post<unknown>('/online/form/unpublish', { formId });
-}
-
-/** 全量角色列表（发布授权勾选用）：复用系统 `/role/roleList` */
-export function listRoles(): Promise<SystemRole[]> {
-  return getAllRoles();
-}
-
-export function getFormMenuOptions(): Promise<
-  Array<{ id: string; name: string }>
-> {
-  return requestClient.post('/online/form/menu-options', {});
 }
 
 // ---------------- 运行时 ----------------

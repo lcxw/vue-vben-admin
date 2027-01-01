@@ -61,6 +61,10 @@ export interface ModelColumnV6 {
   showOrder?: number;
   remark?: string;
   enabled?: number;
+  /** 自动填充枚举：CREATE_BY/CREATE_DEPT/APPLICANT/APPLICANT_DEPT/AUTO_CODE/CURRENT_TIME */
+  autoFill?: string;
+  /** 自动编码规则 JSON 字符串（AUTO_CODE） */
+  autoFillJson?: string;
 }
 
 /** 关系边（zz_online_ds_edge） */
