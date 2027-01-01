@@ -28,7 +28,14 @@ import type {
   UserLookupRow,
 } from '#/api/online';
 
-import { computed, onMounted, ref, watch } from 'vue';
+import {
+  computed,
+  onActivated,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
 import { Page } from '@vben/common-ui';
@@ -541,6 +548,11 @@ function editScope(extra: Record<string, any> = {}) {
 
 function editFieldVisible(field: FormFieldModel) {
   if (field.visible === false) return false;
+  const narrow =
+    isMobile.value ||
+    (typeof window !== 'undefined' &&
+      window.matchMedia('(max-width: 768px)').matches);
+  if (narrow && field.props?.mobileHidden === true) return false;
   return evalEventFlag(
     field.events,
     'visible',
@@ -1357,7 +1369,28 @@ function onCancel() {
 }
 
 watch([() => effectiveFormId.value, () => pageCode.value], () => void load());
-onMounted(load);
+const isMobile = ref(false);
+let mobileMediaQuery: MediaQueryList | null = null;
+function onMobileMediaChange(event: MediaQueryListEvent) {
+  isMobile.value = event.matches;
+}
+onMounted(() => {
+  if (typeof window !== 'undefined') {
+    mobileMediaQuery = window.matchMedia('(max-width: 768px)');
+    isMobile.value = mobileMediaQuery.matches;
+    mobileMediaQuery.addEventListener('change', onMobileMediaChange);
+  }
+  load();
+});
+// 页签缓存（KeepAlive）重新激活时同步当前视口状态，避免沿用离开前的窄屏判断。
+onActivated(() => {
+  if (typeof window !== 'undefined') {
+    isMobile.value = window.matchMedia('(max-width: 768px)').matches;
+  }
+});
+onBeforeUnmount(() => {
+  mobileMediaQuery?.removeEventListener('change', onMobileMediaChange);
+});
 </script>
 
 <template>

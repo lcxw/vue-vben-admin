@@ -9,6 +9,7 @@ import WidgetNode from './WidgetNode.vue';
 const props = defineProps<{
   detailMode?: boolean;
   doc: FormDesignDoc;
+  mobileMode?: boolean;
   selectedKey?: string;
   selectedKind?: string;
 }>();
@@ -37,7 +38,7 @@ function onTopDrop(event: DragEvent) {
 <template>
   <div
     class="edit-canvas"
-    :class="{ 'is-detail': detailMode }"
+    :class="{ 'is-detail': detailMode, 'is-mobile': mobileMode }"
     @click="emit('select', 'form')"
   >
     <div class="canvas-page">
@@ -47,6 +48,9 @@ function onTopDrop(event: DragEvent) {
             doc.formKey || (detailMode ? '详情表单' : '编辑表单')
           }}</span>
           <span v-if="detailMode" class="detail-badge">详情页 · 只读预览</span>
+          <span v-if="mobileMode" class="detail-badge mobile-badge">
+            移动端预览 · 默认满宽
+          </span>
           <span class="form-meta">栅格 24 · 标签宽度 {{ doc.labelWidth }}px</span>
         </div>
         <div v-if="!detailMode" class="edit-actions">
@@ -72,6 +76,7 @@ function onTopDrop(event: DragEvent) {
               :key="widget.key"
               :detail-mode="detailMode"
               :doc="doc"
+              :mobile-mode="mobileMode"
               :selected-key="selectedKey"
               :selected-kind="selectedKind"
               :widget="widget"
@@ -106,6 +111,30 @@ function onTopDrop(event: DragEvent) {
   min-height: 100%;
   padding: 16px;
   background: #f3f5f9;
+}
+
+.edit-canvas.is-mobile .canvas-page {
+  max-width: 430px;
+  margin: 0 auto;
+}
+
+.edit-canvas.is-mobile .edit-head {
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 16px;
+}
+
+.edit-canvas.is-mobile .edit-body {
+  padding: 12px 14px 24px;
+}
+
+.edit-canvas.is-mobile .edit-grid {
+  gap: 8px;
+}
+
+.mobile-badge {
+  color: #409eff;
+  background: #ecf5ff;
 }
 
 .canvas-page {

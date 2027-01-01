@@ -120,6 +120,7 @@ const activeTab = ref<'event' | 'property' | 'style'>('property');
 const leftTab = ref<'fields' | 'views' | 'widgets'>('views');
 const leftVisible = ref(true);
 const rightVisible = ref(true);
+const deviceMode = ref<'mobile' | 'pc'>('pc');
 const fieldKeyword = ref('');
 const doc = ref<FormDesignDoc | null>(null);
 const dicts = ref<OnlineDictVO[]>([]);
@@ -557,6 +558,7 @@ async function activateView(viewId: string, first = false) {
   activeViewId.value = viewId;
   loadingDoc.value = true;
   doc.value = normalizeDoc(view, parseFieldJson(view));
+  deviceMode.value = 'pc';
   selection.value = { kind: 'form' };
   activeTab.value = 'property';
   dirty.value = false;
@@ -1544,8 +1546,29 @@ onMounted(() => {
               {{ rightVisible ? '属性 ›' : '⚙ 属性' }}
             </ElButton>
             <span class="tool-divider"></span>
-            <span class="device-chip active" title="当前编辑 PC 端">PC</span>
-            <span class="device-chip disabled" title="移动端配置预留">手机</span>
+            <button
+              type="button"
+              class="device-chip"
+              :class="{ active: deviceMode === 'pc' }"
+              title="编辑 PC 端（24 栅格）"
+              @click="deviceMode = 'pc'"
+            >
+              PC
+            </button>
+            <button
+              type="button"
+              class="device-chip"
+              :class="{ active: deviceMode === 'mobile' }"
+              :disabled="isQueryView || isChartView"
+              :title="
+                isQueryView || isChartView
+                  ? '查询页/图表暂不支持移动端画布'
+                  : '预览移动端（宽屏自适应满宽）'
+              "
+              @click="deviceMode = 'mobile'"
+            >
+              手机
+            </button>
             <ElButton size="small" text @click="onResetView">重置</ElButton>
             <ElButton size="small" @click="onPreview">预览</ElButton>
           </div>
@@ -1572,6 +1595,7 @@ onMounted(() => {
             v-else-if="doc && !isChartView"
             :detail-mode="isDetailView"
             :doc="doc"
+            :mobile-mode="deviceMode === 'mobile'"
             :selected-key="selectedKey"
             :selected-kind="selection.kind"
             @add-tab="addTabPanel"
@@ -2514,6 +2538,10 @@ onMounted(() => {
 .device-chip {
   padding: 2px 8px;
   font-size: 11px;
+  color: #606266;
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid transparent;
   border-radius: 10px;
 }
 
@@ -2523,8 +2551,9 @@ onMounted(() => {
   border: 1px solid #b3d8ff;
 }
 
-.device-chip.disabled {
+.device-chip:disabled {
   color: #c0c4cc;
+  cursor: not-allowed;
   background: #f7f8fa;
   border: 1px solid #ebeef5;
 }

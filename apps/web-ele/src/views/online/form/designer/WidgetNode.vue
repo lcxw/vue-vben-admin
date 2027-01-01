@@ -21,6 +21,7 @@ import {
 const props = defineProps<{
   detailMode?: boolean;
   doc: FormDesignDoc;
+  mobileMode?: boolean;
   parentKey?: string;
   selectedKey?: string;
   selectedKind?: string;
@@ -51,8 +52,20 @@ function optionsOf(w: DesignWidget) {
 }
 
 function spanOf(w: DesignWidget) {
+  if (props.mobileMode) {
+    const mobileSpan = Number(w.props?.mobileSpan);
+    if (Number.isFinite(mobileSpan) && mobileSpan >= 1) {
+      return Math.min(24, Math.round(mobileSpan));
+    }
+    // 移动端未单独配置栅格时默认满宽，避免沿用 PC 的 12/8 栅格被挤成半屏。
+    return 24;
+  }
   return Math.min(24, Math.max(1, Number(w.span) || 12));
 }
+
+const mobileHidden = computed(
+  () => props.mobileMode === true && widget.value.props?.mobileHidden === true,
+);
 
 function onZoneDrop(event: DragEvent, targetKey = widget.value.key) {
   event.preventDefault();
@@ -388,6 +401,7 @@ onBeforeUnmount(cleanupResize);
       'is-hidden': widget.visible === false,
       'is-divider': kind === 'divider',
       'is-display': isDisplay,
+      'is-mobile-hidden': mobileHidden,
     }"
     :style="{
       ...styleToObject(widget.styleConfig),
@@ -467,7 +481,7 @@ onBeforeUnmount(cleanupResize);
   <div
     v-else-if="kind === 'tableContainer'"
     class="node-container node-tableContainer"
-    :class="{ 'is-selected': selected }"
+    :class="{ 'is-selected': selected, 'is-mobile-hidden': mobileHidden }"
     :style="{ gridColumn: `span ${spanOf(widget)}` }"
     @click.stop="onSelect"
   >
@@ -522,6 +536,7 @@ onBeforeUnmount(cleanupResize);
         <WidgetNode
           :detail-mode="detailMode"
           :doc="doc"
+          :mobile-mode="mobileMode"
           :parent-key="widget.key"
           :selected-key="selectedKey"
           :selected-kind="selectedKind"
@@ -545,7 +560,10 @@ onBeforeUnmount(cleanupResize);
   <div
     v-else-if="kind === 'block' || kind === 'card'"
     class="node-container"
-    :class="[`node-${kind}`, { 'is-selected': selected }]"
+    :class="[
+      `node-${kind}`,
+      { 'is-selected': selected, 'is-mobile-hidden': mobileHidden },
+    ]"
     :style="{ gridColumn: `span ${spanOf(widget)}` }"
     @click.stop="onSelect"
   >
@@ -562,6 +580,7 @@ onBeforeUnmount(cleanupResize);
         :key="child.key"
         :detail-mode="detailMode"
         :doc="doc"
+        :mobile-mode="mobileMode"
         :parent-key="widget.key"
         :selected-key="selectedKey"
         :selected-kind="selectedKind"
@@ -584,7 +603,7 @@ onBeforeUnmount(cleanupResize);
   <div
     v-else-if="kind === 'tabs'"
     class="node-container node-tabs"
-    :class="{ 'is-selected': selected }"
+    :class="{ 'is-selected': selected, 'is-mobile-hidden': mobileHidden }"
     :style="{ gridColumn: `span ${spanOf(widget)}` }"
     @click.stop="onSelect"
   >
@@ -619,6 +638,7 @@ onBeforeUnmount(cleanupResize);
             :key="child.key"
             :detail-mode="detailMode"
             :doc="doc"
+            :mobile-mode="mobileMode"
             :parent-key="panel.key"
             :selected-key="selectedKey"
             :selected-kind="selectedKind"
@@ -643,7 +663,7 @@ onBeforeUnmount(cleanupResize);
   <div
     v-else-if="kind === 'title'"
     class="node-container node-title"
-    :class="{ 'is-selected': selected }"
+    :class="{ 'is-selected': selected, 'is-mobile-hidden': mobileHidden }"
     :style="{ gridColumn: `span ${spanOf(widget)}` }"
     @click.stop="onSelect"
   >
@@ -666,6 +686,7 @@ onBeforeUnmount(cleanupResize);
         :key="child.key"
         :detail-mode="detailMode"
         :doc="doc"
+        :mobile-mode="mobileMode"
         :parent-key="widget.key"
         :selected-key="selectedKey"
         :selected-kind="selectedKind"
@@ -999,5 +1020,13 @@ onBeforeUnmount(cleanupResize);
   height: 12px;
   background: #f2f3f5;
   border-radius: 3px;
+}
+
+/* 移动端预览中标记「移动端隐藏」的控件：仍可选中编辑，但弱化展示 */
+.is-mobile-hidden {
+  outline: 1px dashed #f56c6c;
+  outline-offset: 1px;
+  opacity: 0.38;
+  filter: grayscale(1);
 }
 </style>

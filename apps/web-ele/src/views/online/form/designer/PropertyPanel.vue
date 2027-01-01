@@ -456,6 +456,15 @@ const column = computed<TableColumnDesign | undefined>(() =>
     : undefined,
 );
 
+const mobileHidden = computed(() => widget.value?.props?.mobileHidden === true);
+function setMobileHidden(value: boolean) {
+  const w = widget.value;
+  if (!w) return;
+  w.props = w.props || {};
+  if (value) w.props.mobileHidden = true;
+  else delete w.props.mobileHidden;
+}
+
 const widgetKinds = computed(() => {
   const seen = new Set<string>();
   return WIDGET_CATALOG.filter((item) => {
@@ -705,6 +714,24 @@ function removeTableOp(index: number) {
         <button type="button" class="mini-btn" @click="resetCellPlacement">
           自动布局
         </button>
+      </ElForm>
+    </div>
+
+    <!-- 移动端适配（编辑/详情页控件通用） -->
+    <div v-if="widget && !isQuery" class="mobile-layout">
+      <div class="block-title">移动端适配</div>
+      <ElForm label-position="top" size="small" class="prop-form">
+        <div class="switch-row">
+          <span>移动端隐藏</span>
+          <ElSwitch
+            :model-value="mobileHidden"
+            size="small"
+            @update:model-value="(v) => setMobileHidden(Boolean(v))"
+          />
+        </div>
+        <div class="field-tip">
+          移动端画布按手机宽度预览，字段默认占满整行；开启隐藏后运行期窄屏（≤768px）不展示。
+        </div>
       </ElForm>
     </div>
 
@@ -2036,6 +2063,11 @@ function removeTableOp(index: number) {
 }
 
 .cell-layout {
+  padding: 4px 2px 12px;
+  border-bottom: 1px solid #ebeef5;
+}
+
+.mobile-layout {
   padding: 4px 2px 12px;
   border-bottom: 1px solid #ebeef5;
 }
