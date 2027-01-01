@@ -104,6 +104,8 @@ export function runSave(params: {
   data: Record<string, unknown>;
   formId: string;
   pkValue?: unknown;
+  /** v6：从表/桥接表聚合保存（key=从表表名 或 桥接表名） */
+  subTables?: Record<string, Array<Record<string, unknown>>>;
 }): Promise<unknown> {
   return requestClient.post<unknown>('/online/run/save', params);
 }

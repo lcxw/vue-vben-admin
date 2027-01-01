@@ -28,8 +28,32 @@ interface PermissionVO {
   bindType?: number;
   /** 绑定的在线表单 Id（bindType=1 时） */
   onlineFormId?: string;
-  /** 扩展 JSON */
+  /** 扩展 JSON：{bindType, formId, pageId, pageCode?, viewType, ...} */
   extraData?: string;
+}
+
+/** 解析 extraData JSON，空值/损坏时返回空对象（不影响菜单主链路）。 */
+function parseExtraData(json?: string): Record<string, any> {
+  if (!json) return {};
+  try {
+    const parsed = JSON.parse(json);
+    return parsed && typeof parsed === 'object'
+      ? (parsed as Record<string, any>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * 从后端 path（`run/<pageCode>`）解析 pageCode；非 run/ 前缀路径返回空串。
+ */
+function pageCodeFromPath(path: string): string {
+  const normalized = path.replace(/^\/+/, '');
+  const idx = normalized.indexOf('/');
+  if (idx === -1) return '';
+  const head = normalized.slice(0, idx);
+  return head === 'run' ? normalized.slice(idx + 1) : '';
 }
 
 function isButtonType(p: PermissionVO): boolean {
@@ -82,13 +106,26 @@ function toRouteRecord(p: PermissionVO): null | RouteRecordStringComponent {
   if (p.icon) {
     meta.icon = p.icon;
   }
-  // 在线表单菜单（低代码页面）：透传绑定信息，供路由守卫/运行时组件使用
-  if (p.bindType === 1 && p.onlineFormId) {
+  // 在线表单菜单（低代码页面）：透传绑定信息，供路由守卫/运行时组件使用。
+  // v6 菜单契约：path=run/<pageCode>、component=/online/run/OnlineFormRun.vue，
+  // onlineFormId 指向入口视图（兼容旧字段），pageId/pageCode 从菜单记录与 extraData 补齐。
+  if (p.bindType === 1) {
+    const extra = parseExtraData(p.extraData);
+    const onlineFormId =
+      p.onlineFormId ?? (extra.formId as string | undefined) ?? '';
+    const pageId = (extra.pageId as string | undefined) ?? '';
+    const pageCode =
+      (extra.pageCode as string | undefined) ?? pageCodeFromPath(path);
+
     meta.bindType = 1;
-    meta.onlineFormId = p.onlineFormId;
-    // 运行时路由固定指向通用组件 OnlineFormRun，formId 走 query
+    if (onlineFormId) meta.onlineFormId = onlineFormId;
+    if (pageId) meta.pageId = pageId;
+    if (pageCode) meta.pageCode = pageCode;
+
+    // 运行时路由固定指向通用组件 OnlineFormRun；保留后端 path（run/<pageCode>），
+    // 不再改写为 run/<onlineFormId>（旧行为与后端契约不一致，菜单刷新后丢失 pageCode）。
     component = '/online/run/OnlineFormRun.vue';
-    path = `run/${p.onlineFormId}`;
+    if (!path && pageCode) path = `run/${pageCode}`;
   }
   if (p.enabled === false) {
     meta.menuVisibleWithForbidden = true;

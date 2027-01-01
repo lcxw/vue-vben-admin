@@ -44,11 +44,12 @@ import {
   styleToObject,
 } from '../../form/designer/script';
 import { normalizeDoc } from '../../form/designer/types';
+import { filterOperations } from '../perm';
 
 const props = defineProps<{ render: FormRenderVo }>();
 const emit = defineEmits<{
   batchDelete: [rows: Array<Record<string, any>>];
-  'open-form': [payload: { id?: any; role: string }];
+  openForm: [payload: { id?: any; role: string }];
   operation: [op: FormOperation, row?: Record<string, any>];
 }>();
 
@@ -116,13 +117,15 @@ const visibleColumns = computed(() =>
   ),
 );
 const topOperations = computed(() =>
-  designDoc.value.table.operationList.filter(
-    (o) => o.enabled !== false && !o.rowOperation,
+  filterOperations(
+    props.render,
+    designDoc.value.table.operationList.filter((o) => !o.rowOperation),
   ),
 );
 const rowOperations = computed(() =>
-  designDoc.value.table.operationList.filter(
-    (o) => o.enabled !== false && o.rowOperation,
+  filterOperations(
+    props.render,
+    designDoc.value.table.operationList.filter((o) => o.rowOperation),
   ),
 );
 /** 配置了批量删除（operation.type=10）才显示多选列。 */
@@ -184,7 +187,7 @@ function scope(extra: Record<string, any> = {}): ScriptScope {
     reload: () => void doQuery(true),
     message: (text: string, type: any = 'info') =>
       ElMessage({ message: text, type }),
-    openForm: (role: string, id?: any) => emit('open-form', { role, id }),
+    openForm: (role: string, id?: any) => emit('openForm', { role, id }),
     console,
     ...extra,
   };
@@ -325,7 +328,7 @@ function onTreeNodeClick(node: any) {
   }
   if (field) {
     if (value === '__ALL__' || value === '' || value === undefined)
-      delete filters[field];
+      Reflect.deleteProperty(filters, field);
     else filters[field] = value;
   }
   fireEvent(

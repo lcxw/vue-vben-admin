@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import type { FormInstance } from 'element-plus';
-import type { FlowEntryVO } from '#/api/flow';
 
+import type { FlowEntryVO } from '#/api/flow';
 /**
  * 在线表单运行时（唯一渲染组件，对应橙单 OnlinePageRender）。
  *
@@ -20,6 +20,7 @@ import type {
   FormRefSelect,
   FormRenderVo,
   FormSubTable,
+  RunSubTablePayload,
 } from '#/api/online';
 
 import { computed, onMounted, ref, watch } from 'vue';
@@ -64,6 +65,7 @@ import {
 } from '../form/designer/script';
 import QueryPage from './components/QueryPage.vue';
 import OnlineChart from './OnlineChart.vue';
+import { canAction, filterOperations } from './perm';
 
 // formId 支持 props 或路由 query（菜单/设计器两用）
 const props = withDefaults(
@@ -76,11 +78,21 @@ const props = withDefaults(
 const route = useRoute();
 const router = useRouter();
 
+// 菜单 meta（transformer 透传：onlineFormId 入口视图、pageId、pageCode、bindType）
+const routeMeta = computed(() => (route.meta ?? {}) as Record<string, any>);
+// 渲染报文入参 formId 解析链：props.formId（设计器预览）> query.formId > meta.onlineFormId（入口视图）
 const effectiveFormId = computed(
   () =>
     props.formId ||
     (route.query.formId as string) ||
-    (route.meta.onlineFormId as string) ||
+    (routeMeta.value.onlineFormId as string) ||
+    '',
+);
+// 页面编码：静态路由 params.pageCode 优先，其次菜单 meta.pageCode；后端 render 入参仍为 formId
+const pageCode = computed(
+  () =>
+    (route.params.pageCode as string) ||
+    (routeMeta.value.pageCode as string) ||
     '',
 );
 const render = ref<FormRenderVo | null>(null);
@@ -90,7 +102,6 @@ const queryPageRef = ref<null | {
 const loading = ref(false);
 
 // 查询页状态
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const filters = ref<Record<string, any>>({});
 const rows = ref<Array<Record<string, unknown>>>([]);
 const total = ref(0);
@@ -99,7 +110,6 @@ const pageSize = ref(20);
 
 // 编辑页状态
 const editPk = ref<unknown>(null);
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const editData = ref<Record<string, any>>({});
 const detailLoading = ref(false);
 const editFormRef = ref<FormInstance>();
@@ -123,6 +133,9 @@ const isChart = computed(() => render.value?.formType === 6);
 const isGroupQuery = computed(() => render.value?.formType === 2);
 /** 左分组右列表：当前选中的分组值 */
 const activeGroup = ref<unknown>(null);
+const noActiveGroup = computed(
+  () => activeGroup.value === null || activeGroup.value === undefined,
+);
 /** 左分组候选值（来自第一个关联维度的 pick 表单全量数据） */
 const groupValues = ref<Array<Record<string, unknown>>>([]);
 
@@ -147,7 +160,7 @@ function groupLabel(row: Record<string, unknown>): string {
   const cols = first ? pickDisplayColumns(first) : [];
   if (cols.length > 0 && cols[0]?.fieldKey) {
     const v = row[cols[0].fieldKey];
-    return v == null ? '(空)' : String(v);
+    return v === null || v === undefined ? '(空)' : String(v);
   }
   return String(row.id ?? '');
 }
@@ -168,10 +181,21 @@ const formFields = computed<FormFieldModel[]>(() =>
   ),
 );
 const rowOperations = computed<FormOperation[]>(() =>
-  (render.value?.design?.tableWidget?.operationList ?? []).filter(
-    (o) => o.rowOperation && o.enabled !== false,
+  filterOperations(
+    render.value,
+    (render.value?.design?.tableWidget?.operationList ?? []).filter(
+      (o) => o.rowOperation,
+    ),
   ),
 );
+
+/** 编辑页「保存」放行：新增或编辑权限其一即可（后端 save 鉴权为 :add|:edit）。 */
+const canSave = computed(
+  () => canAction(render.value, 'edit') || canAction(render.value, 'add'),
+);
+/** 从表行操作权限：新增/编辑走 edit，删除走 delete。 */
+const canSubEdit = computed(() => canAction(render.value, 'edit'));
+const canSubDelete = computed(() => canAction(render.value, 'delete'));
 
 function optionsOf(
   field: FormFieldModel,
@@ -297,7 +321,10 @@ async function load() {
   if (!effectiveFormId.value) return;
   loading.value = true;
   try {
-    render.value = await renderFormRuntime(effectiveFormId.value);
+    render.value = await renderFormRuntime(
+      effectiveFormId.value,
+      pageCode.value,
+    );
     if (isGroupQuery.value) {
       await doQuery();
       await loadGroupValues();
@@ -349,7 +376,7 @@ const charts = ref<AggregateChart[]>([]);
 async function loadCharts() {
   loading.value = true;
   try {
-    charts.value = await aggregateOnlineForm(render.value!.formId);
+    charts.value = await aggregateOnlineForm(render.value?.formId ?? '');
   } catch (error: any) {
     ElMessage.error(error?.message ?? '统计加载失败');
   } finally {
@@ -363,7 +390,9 @@ async function onGroupSelect(value: unknown) {
   if (!first) return;
   activeGroup.value = activeGroup.value === value ? null : value;
   filters.value =
-    activeGroup.value == null ? {} : { [first.fkColumn]: activeGroup.value };
+    activeGroup.value === null || activeGroup.value === undefined
+      ? {}
+      : { [first.fkColumn]: activeGroup.value };
   pageNum.value = 1;
   await doQuery();
 }
@@ -452,8 +481,7 @@ async function doDelete(row?: Record<string, unknown>) {
     .catch(() => false);
   if (ok) {
     ElMessage.success('已删除');
-    if (isQuery.value) await queryPageRef.value?.reload();
-    else await doQuery();
+    await (isQuery.value ? queryPageRef.value?.reload() : doQuery());
   }
 }
 
@@ -518,7 +546,6 @@ const pickVisible = ref(false);
 const pickRef = ref<FormRefSelect | null>(null);
 const pickRows = ref<Array<Record<string, unknown>>>([]);
 const pickLoading = ref(false);
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const pickFilters = ref<Record<string, any>>({});
 const pickPageNum = ref(1);
 const pickTotal = ref(0);
@@ -576,7 +603,7 @@ function confirmPick(row: Record<string, unknown>) {
 
 function clearRef(rs: FormRefSelect) {
   editData.value[rs.fkColumn] = null;
-  delete refLabelMap.value[rs.fkColumn];
+  Reflect.deleteProperty(refLabelMap.value, rs.fkColumn);
 }
 
 // ---- 编辑表单（主子表：主表区 + 从表 Tabs，借鉴橙单编辑页产品形态） ----
@@ -585,14 +612,17 @@ async function loadForEdit() {
   if (pk) {
     detailLoading.value = true;
     try {
-      editData.value = await runDetail(render.value!.formId, pk);
+      const detail = await runDetail(render.value?.formId ?? '', pk);
+      editData.value = detail;
+      // v6 详情回显：_subTables = {key: rows}，key 为从表表名(1:N) 或桥接表名(M:N)
+      const subTableData = (detail._subTables ?? {}) as RunSubTablePayload;
       normalizePickerDates(
         editData.value,
         render.value?.design?.widgetList ?? [],
       );
       editPk.value = pk;
       await loadRefLabels();
-      await loadAllSubRows();
+      await loadAllSubRows(subTableData);
     } catch (error: any) {
       ElMessage.error(error?.message ?? '加载详情失败');
     } finally {
@@ -607,10 +637,32 @@ async function loadForEdit() {
 
 /** 从表 Tabs（render 从 ONE_TO_MANY 关系边自动推导） */
 const subTables = computed(() => render.value?.design?.subTables ?? []);
-/** 从表行数据：edgeId → rows */
+/** 从表行数据：edgeId → rows（v6 为本地草稿行，随主表一次性提交；旧协议为逐行保存结果） */
 const subRowsMap = ref<Record<string, Array<Record<string, unknown>>>>({});
 
-async function loadSubRows(sub: FormSubTable) {
+/**
+ * 从表在保存载荷中的 key：
+ * - M:N（relationType=MANY_TO_MANY 或带 bridgeTable）→ 桥接表名；
+ * - 1:N → 从表表名；解析不出返回空串（走旧协议逐行保存）。
+ */
+function subPayloadKey(sub: FormSubTable): string {
+  if (sub.relationType === 'MANY_TO_MANY' || sub.bridgeTable) {
+    return sub.bridgeTable ?? '';
+  }
+  return sub.tableName ?? '';
+}
+
+async function loadSubRows(
+  sub: FormSubTable,
+  subTableData?: RunSubTablePayload,
+) {
+  const key = subPayloadKey(sub);
+  // v6：优先用 detail 返回的 _subTables 回显
+  if (key && subTableData?.[key]) {
+    subRowsMap.value[sub.edgeId] = subTableData[key];
+    return;
+  }
+  // 旧协议：通过 dialogFormId 查询（v5 兼容）
   if (!sub.dialogFormId || !editPk.value) return;
   try {
     const res = await runQuery({
@@ -625,15 +677,14 @@ async function loadSubRows(sub: FormSubTable) {
   }
 }
 
-async function loadAllSubRows() {
-  for (const sub of subTables.value) await loadSubRows(sub);
+async function loadAllSubRows(subTableData?: RunSubTablePayload) {
+  for (const sub of subTables.value) await loadSubRows(sub, subTableData);
 }
 
 // 从表行编辑弹窗
 const dlgVisible = ref(false);
 const dlgSub = ref<FormSubTable | null>(null);
 const dlgPk = ref<unknown>(null);
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const dlgData = ref<Record<string, any>>({});
 const dlgSaving = ref(false);
 
@@ -659,7 +710,7 @@ function openSubDialog(sub: FormSubTable, row?: Record<string, unknown>) {
 
 async function saveSubDialog() {
   const sub = dlgSub.value;
-  if (!sub?.dialogFormId) return;
+  if (!sub) return;
   // 必填校验（前端轻校验）
   for (const f of subFormFields(sub)) {
     if (
@@ -671,6 +722,26 @@ async function saveSubDialog() {
       return;
     }
   }
+  const key = subPayloadKey(sub);
+  // v6 聚合保存：只更新本地草稿行，随主表一次性提交，不逐行落库
+  if (key) {
+    const rows = [...(subRowsMap.value[sub.edgeId] ?? [])];
+    if (dlgPk.value === null || dlgPk.value === undefined) {
+      rows.push({ ...dlgData.value });
+    } else {
+      const idx = rows.findIndex((r) => (r.id ?? r._dataId) === dlgPk.value);
+      if (idx === -1) {
+        rows.push({ ...dlgData.value });
+      } else {
+        rows[idx] = { ...dlgData.value };
+      }
+    }
+    subRowsMap.value[sub.edgeId] = rows;
+    dlgVisible.value = false;
+    return;
+  }
+  // 旧协议：逐行保存到 dialogFormId
+  if (!sub.dialogFormId) return;
   dlgSaving.value = true;
   try {
     await runSave({
@@ -689,6 +760,15 @@ async function saveSubDialog() {
 }
 
 async function deleteSubRow(sub: FormSubTable, row: Record<string, unknown>) {
+  const key = subPayloadKey(sub);
+  // v6 聚合保存：本地草稿行直接移除，随主表一次性提交
+  if (key) {
+    subRowsMap.value[sub.edgeId] = (subRowsMap.value[sub.edgeId] ?? []).filter(
+      (r) => (r.id ?? r._dataId) !== (row.id ?? row._dataId),
+    );
+    return;
+  }
+  // 旧协议：逐行删除
   if (!sub.dialogFormId) return;
   if (!(await confirmAction('确定删除该从表记录？'))) return;
   const pk = row.id ?? row._dataId;
@@ -701,16 +781,36 @@ async function deleteSubRow(sub: FormSubTable, row: Record<string, unknown>) {
   }
 }
 
+/**
+ * 汇总从表草稿行到保存载荷：key = 从表表名(1:N) / 桥接表名(M:N)；
+ * 没有任何可提交的从表行时返回 undefined（JSON 存储模式/旧协议不传该字段）。
+ */
+function buildSubTablePayload(): RunSubTablePayload | undefined {
+  const payload: RunSubTablePayload = {};
+  for (const sub of subTables.value) {
+    const key = subPayloadKey(sub);
+    if (!key) continue;
+    const rows = subRowsMap.value[sub.edgeId] ?? [];
+    if (rows.length > 0) payload[key] = rows;
+  }
+  return Object.keys(payload).length > 0 ? payload : undefined;
+}
+
 async function onSaveEdit() {
   if (!render.value) return;
   const valid = await editFormRef.value?.validate().catch(() => false);
   if (valid === false) return;
   try {
+    const data: Record<string, unknown> = { ...editData.value };
+    // 详情回显的内部字段不随主表提交
+    delete data._subTables;
+    const subTables = buildSubTablePayload();
     const returnedPk = await runSave({
       formId: render.value.formId,
-      data: { ...editData.value },
+      data,
       pkValue: editPk.value,
-    });
+      ...(subTables ? { subTables } : {}),
+    } as Parameters<typeof runSave>[0]);
     // 新增主表后：留在本页进入"编辑模式"，从表 Tabs 变为可维护（先主后从）
     if (!editPk.value && returnedPk) {
       editPk.value = returnedPk;
@@ -794,14 +894,14 @@ onMounted(load);
         <div class="fr-head">
           <h2>{{ render.formName }}</h2>
           <ElTag size="small" type="info">
-{{
-            render.formType === 1
-              ? '查询页面'
-              : render.formType === 5
-                ? '编辑页面'
-                : '表单'
-          }}
-</ElTag>
+            {{
+              render.formType === 1
+                ? '查询页面'
+                : render.formType === 5
+                  ? '编辑页面'
+                  : '表单'
+            }}
+          </ElTag>
         </div>
 
         <!-- 查询页面（v5 查询协议：左树 + 条件区 + 分页表格 + 条件事件） -->
@@ -842,7 +942,7 @@ onMounted(load);
                     refLabelMap[f.fieldKey ?? ''] ??
                     String(editData[f.fieldKey ?? ''] ?? '')
                   "
-                  :placeholder="`点击选择${refSelectFor(f.fieldKey)!.refTitle ?? ''}`"
+                  :placeholder="`点击选择${refSelectFor(f.fieldKey)?.refTitle ?? ''}`"
                   readonly
                 />
                 <ElButton
@@ -850,16 +950,16 @@ onMounted(load);
                   type="primary"
                   plain
                   @click="openPickDialog(refSelectFor(f.fieldKey)!)"
-                  >
-选择
-</ElButton>
+                >
+                  选择
+                </ElButton>
                 <ElButton
                   v-if="editData[f.fieldKey ?? '']"
                   size="small"
                   @click="clearRef(refSelectFor(f.fieldKey)!)"
-                  >
-清空
-</ElButton>
+                >
+                  清空
+                </ElButton>
               </div>
               <RunWidget
                 v-else
@@ -872,14 +972,17 @@ onMounted(load);
             </ElFormItem>
           </ElForm>
           <div class="fr-edit-actions">
-            <ElButton type="primary" @click="onSaveEdit">保存</ElButton>
+            <ElButton v-if="canSave" type="primary" @click="onSaveEdit">
+              保存
+            </ElButton>
             <ElButton
               v-if="!embedded"
               type="warning"
               :loading="submitting"
               @click="openSubmitDialog"
-              >提交流程</ElButton
             >
+              提交流程
+            </ElButton>
             <ElButton @click="onCancel">取消</ElButton>
           </div>
 
@@ -896,12 +999,13 @@ onMounted(load);
               >
                 <div class="fr-sub-toolbar">
                   <ElButton
+                    v-if="canSubEdit"
                     size="small"
                     type="primary"
                     @click="openSubDialog(sub)"
-                    >
-新增
-</ElButton>
+                  >
+                    新增
+                  </ElButton>
                 </div>
                 <table class="fr-table">
                   <thead>
@@ -928,21 +1032,23 @@ onMounted(load);
                       </td>
                       <td class="fr-op-col">
                         <ElButton
+                          v-if="canSubEdit"
                           link
                           size="small"
                           type="primary"
                           @click="openSubDialog(sub, srow)"
-                          >
-编辑
-</ElButton>
+                        >
+                          编辑
+                        </ElButton>
                         <ElButton
+                          v-if="canSubDelete"
                           link
                           size="small"
                           type="danger"
                           @click="deleteSubRow(sub, srow)"
-                          >
-删除
-</ElButton>
+                        >
+                          删除
+                        </ElButton>
                       </td>
                     </tr>
                     <tr v-if="!(subRowsMap[sub.edgeId] ?? []).length">
@@ -1040,7 +1146,7 @@ onMounted(load);
               </div>
               <div
                 class="fr-group-item"
-                :class="{ active: activeGroup == null }"
+                :class="{ active: noActiveGroup }"
                 @click="onGroupSelect(null)"
               >
                 全部
@@ -1051,7 +1157,7 @@ onMounted(load);
                 class="fr-group-item"
                 :class="{
                   active:
-                    activeGroup != null &&
+                    !noActiveGroup &&
                     String(activeGroup) === String(row.id ?? ''),
                 }"
                 @click="onGroupSelect(row.id)"
@@ -1073,8 +1179,8 @@ onMounted(load);
                   @keyup.enter="onSearch"
                 />
                 <ElButton type="primary" size="small" @click="onSearch">
-查询
-</ElButton>
+                  查询
+                </ElButton>
                 <ElButton size="small" @click="onReset">重置</ElButton>
               </div>
               <div class="fr-table-wrap">
@@ -1121,9 +1227,9 @@ onMounted(load);
                     pageNum--;
                     doQuery();
                   "
-                  >
-上一页
-</ElButton>
+                >
+                  上一页
+                </ElButton>
                 <span>第 {{ pageNum }} /
                   {{ Math.max(1, Math.ceil(total / pageSize)) }} 页</span>
                 <ElButton
@@ -1133,9 +1239,9 @@ onMounted(load);
                     pageNum++;
                     doQuery();
                   "
-                  >
-下一页
-</ElButton>
+                >
+                  下一页
+                </ElButton>
               </div>
             </div>
           </div>
@@ -1199,8 +1305,8 @@ onMounted(load);
       <template #footer>
         <ElButton @click="dlgVisible = false">取消</ElButton>
         <ElButton type="primary" :loading="dlgSaving" @click="saveSubDialog">
-保存
-</ElButton>
+          保存
+        </ElButton>
       </template>
     </ElDialog>
 
@@ -1236,9 +1342,9 @@ onMounted(load);
             pickPageNum = 1;
             doPickQuery();
           "
-          >
-查询
-</ElButton>
+        >
+          查询
+        </ElButton>
       </div>
       <div v-loading="pickLoading" class="fr-pick-table">
         <table class="fr-table">
@@ -1291,9 +1397,9 @@ onMounted(load);
             pickPageNum--;
             doPickQuery();
           "
-          >
-上一页
-</ElButton>
+        >
+          上一页
+        </ElButton>
         <span>第 {{ pickPageNum }} /
           {{ Math.max(1, Math.ceil(pickTotal / 10)) }} 页</span>
         <ElButton
@@ -1303,9 +1409,9 @@ onMounted(load);
             pickPageNum++;
             doPickQuery();
           "
-          >
-下一页
-</ElButton>
+        >
+          下一页
+        </ElButton>
       </div>
     </ElDialog>
 
@@ -1338,8 +1444,9 @@ onMounted(load);
           :loading="submitting"
           :disabled="!submitEntryId"
           @click="onSubmitFlow"
-          >确认提交</ElButton
         >
+          确认提交
+        </ElButton>
       </template>
     </ElDialog>
   </Page>
