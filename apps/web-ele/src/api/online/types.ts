@@ -376,6 +376,8 @@ export interface FormFieldModel {
   childWidgetList?: FormFieldModel[];
   /** 节点变量名（容器/字段可选，便于脚本引用） */
   variableName?: string;
+  /** 表尾统计方式：'' 不统计 / sum / avg / count / max / min（列表列配置） */
+  statType?: string;
 }
 
 /** 查询条件区配置 */

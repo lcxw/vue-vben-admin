@@ -404,6 +404,72 @@ function onCellClick(row: Record<string, any>, col: TableColumnDesign) {
   fireEvent(col.events, 'cellClick', scope({ row, value: row[col.field] }));
 }
 
+const STAT_TYPES = new Set(['avg', 'count', 'max', 'min', 'sum']);
+
+function toNumber(value: any): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+function formatStat(n: number): string {
+  return Number.isInteger(n) ? String(n) : n.toFixed(2);
+}
+
+/** 按列配置的统计方式，对当前页数据计算表尾值。 */
+function statColumnValue(col: TableColumnDesign, rows: any[]): string {
+  const type = col.statType;
+  if (!type || !STAT_TYPES.has(type)) return '';
+  const nums: number[] = [];
+  let count = 0;
+  rows.forEach((row) => {
+    const raw = row[col.field];
+    if (raw === null || raw === undefined || raw === '') return;
+    count += 1;
+    const n = toNumber(raw);
+    if (n !== null) nums.push(n);
+  });
+  if (type === 'count') return String(count);
+  if (nums.length === 0) return '-';
+  switch (type) {
+    case 'sum': {
+      return formatStat(nums.reduce((a, b) => a + b, 0));
+    }
+    case 'avg': {
+      return formatStat(nums.reduce((a, b) => a + b, 0) / nums.length);
+    }
+    case 'max': {
+      return formatStat(Math.max(...nums));
+    }
+    case 'min': {
+      return formatStat(Math.min(...nums));
+    }
+    default: {
+      return '';
+    }
+  }
+}
+
+const hasFooterStat = computed(() =>
+  visibleColumns.value.some((c) => STAT_TYPES.has(c.statType || '')),
+);
+
+/** vxe 表尾：按列 statType 聚合当前页数据，未配置统计的列留空。 */
+function footerMethod({
+  columns,
+  data,
+}: {
+  columns: any[];
+  data: any[];
+}): string[][] {
+  const source = data?.length ? data : rows.value;
+  const row = columns.map((vc) => {
+    const col = visibleColumns.value.find((c) => c.field === vc.field);
+    return col ? statColumnValue(col, source) : '';
+  });
+  return [row];
+}
+
 function onOperation(op: FormOperation, row?: Record<string, any>) {
   if (op.type === 3) {
     void exportData();
@@ -525,10 +591,12 @@ const gridOptions = computed<VxeTableGridOptions>(() => {
     checkboxConfig: checkboxConfig.value,
     columns,
     data: rows.value,
+    footerMethod,
     height: table.height || 'auto',
     maxHeight: table.maxHeight || undefined,
     pagerConfig: { enabled: false },
     rowConfig: { keyField: 'id' },
+    showFooter: hasFooterStat.value,
     showOverflow: false,
     size: 'small',
     sortConfig: { remote: false, trigger: 'cell' },

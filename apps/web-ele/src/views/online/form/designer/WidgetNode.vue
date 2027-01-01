@@ -3,11 +3,17 @@ import type { DesignWidget, FormDesignDoc } from './types';
 
 import { computed } from 'vue';
 
-import { ElFormItem, ElTabPane, ElTabs } from 'element-plus';
+import {
+  ElButton,
+  ElFormItem,
+  ElImage,
+  ElTabPane,
+  ElTabs,
+} from 'element-plus';
 
 import RunWidget from './RunWidget.vue';
 import { styleToObject } from './script';
-import { isContainerKind } from './types';
+import { isContainerKind, isNonFieldKind } from './types';
 
 const props = defineProps<{
   detailMode?: boolean;
@@ -84,6 +90,22 @@ const titleStyle = computed(() => {
 const showBar = computed(() => widget.value.props?.showBar !== false);
 
 const titlePanels = computed(() => widget.value.children ?? []);
+
+const isDisplay = computed(() => isNonFieldKind(kind.value));
+
+const imageProps = computed(() => widget.value.props || {});
+const imageStyle = computed(() => ({
+  width: imageProps.value.width || undefined,
+  height: imageProps.value.height || undefined,
+  borderRadius: imageProps.value.round ? `${imageProps.value.round}px` : undefined,
+}));
+
+const buttonProps = computed(() => widget.value.props || {});
+
+const dataTableMeta = computed(() => {
+  const p = widget.value.props || {};
+  return p.title || p.subTableKey || '未绑定子表';
+});
 </script>
 
 <template>
@@ -95,6 +117,7 @@ const titlePanels = computed(() => widget.value.children ?? []);
       'is-selected': selected,
       'is-hidden': widget.visible === false,
       'is-divider': kind === 'divider',
+      'is-display': isDisplay,
     }"
     :style="{
       ...styleToObject(widget.styleConfig),
@@ -105,6 +128,38 @@ const titlePanels = computed(() => widget.value.children ?? []);
     <template v-if="kind === 'divider'">
       <div class="divider-line">{{ widget.label }}</div>
     </template>
+
+    <div v-else-if="kind === 'image'" class="design-image">
+      <ElImage
+        v-if="imageProps.url"
+        :src="imageProps.url"
+        :style="imageStyle"
+        fit="cover"
+        class="design-image__img"
+      />
+      <div v-else class="design-image__empty">未配置图片地址</div>
+    </div>
+
+    <div v-else-if="kind === 'button'" class="design-button">
+      <ElButton
+        :type="(buttonProps.btnType as any) || 'primary'"
+        :disabled="Boolean(buttonProps.disabled)"
+        size="small"
+      >
+        {{ buttonProps.text || widget.label }}
+      </ElButton>
+    </div>
+
+    <div v-else-if="kind === 'dataTable'" class="design-table">
+      <div class="design-table__head">
+        <span class="design-table__title">{{ dataTableMeta }}</span>
+        <span class="design-table__hint">只读业务表格</span>
+      </div>
+      <div class="design-table__rows">
+        <span v-for="i in 3" :key="i" class="design-table__row"></span>
+      </div>
+    </div>
+
     <ElFormItem
       v-else
       :label="widget.label"
@@ -133,9 +188,9 @@ const titlePanels = computed(() => widget.value.children ?? []);
     </div>
   </div>
 
-  <!-- 基础块 / 卡片容器 -->
+  <!-- 基础块 / 卡片 / 表格容器 -->
   <div
-    v-else-if="kind === 'block' || kind === 'card'"
+    v-else-if="kind === 'block' || kind === 'card' || kind === 'tableContainer'"
     class="node-container"
     :class="[`node-${kind}`, { 'is-selected': selected }]"
     :style="{ gridColumn: `span ${spanOf(widget)}` }"
@@ -318,6 +373,10 @@ const titlePanels = computed(() => widget.value.children ?? []);
   border: 1px dashed #c0c4cc;
 }
 
+.node-tableContainer {
+  border: 1px dashed #a0cfff;
+}
+
 .node-card {
   padding: 0;
   background: #fff;
@@ -436,5 +495,70 @@ const titlePanels = computed(() => widget.value.children ?? []);
   border: 1px solid #e4e7ed;
   border-radius: 4px;
   line-height: 20px;
+}
+
+.design-image {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  padding: 6px 0;
+}
+
+.design-image__img {
+  max-width: 100%;
+}
+
+.design-image__empty {
+  width: 100%;
+  padding: 12px;
+  font-size: 12px;
+  color: #909399;
+  text-align: center;
+  background: #f5f7fa;
+  border: 1px dashed #e4e7ed;
+  border-radius: 4px;
+}
+
+.design-button {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 4px 0;
+}
+
+.design-table {
+  padding: 8px;
+  border: 1px solid #ebeef5;
+  border-radius: 6px;
+  background: #fff;
+}
+
+.design-table__head {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.design-table__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #303133;
+}
+
+.design-table__hint {
+  font-size: 10px;
+  color: #909399;
+}
+
+.design-table__rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.design-table__row {
+  height: 12px;
+  background: #f2f3f5;
+  border-radius: 3px;
 }
 </style>

@@ -10,14 +10,17 @@ import type {
 
 export type WidgetKind =
   | 'block'
+  | 'button'
   | 'card'
   | 'checkbox'
+  | 'dataTable'
   | 'date'
   | 'dateRange'
   | 'datetime'
   | 'deptSelect'
   | 'dictSelect'
   | 'divider'
+  | 'image'
   | 'input'
   | 'number'
   | 'numberRange'
@@ -27,6 +30,7 @@ export type WidgetKind =
   | 'refTree'
   | 'select'
   | 'switch'
+  | 'tableContainer'
   | 'tabs'
   | 'text'
   | 'textarea'
@@ -35,10 +39,30 @@ export type WidgetKind =
   | 'userSelect';
 
 /** 布局容器 / 展示组件类型（可递归承载子控件） */
-export const CONTAINER_KINDS: WidgetKind[] = ['block', 'card', 'tabs', 'title'];
+export const CONTAINER_KINDS: WidgetKind[] = [
+  'block',
+  'card',
+  'tableContainer',
+  'tabs',
+  'title',
+];
+
+/** 纯展示/动作类控件：不绑定数据字段，不进入回填/校验/保存载荷。 */
+export const NON_FIELD_KINDS: WidgetKind[] = [
+  'button',
+  'dataTable',
+  'divider',
+  'image',
+  'text',
+];
 
 export function isContainerKind(kind?: string): boolean {
   return CONTAINER_KINDS.includes(kind as WidgetKind);
+}
+
+/** 纯展示/动作类控件（不绑定数据字段）。 */
+export function isNonFieldKind(kind?: string): boolean {
+  return NON_FIELD_KINDS.includes(kind as WidgetKind);
 }
 
 /** 引用类控件配置（refSelect/refMulti/refTree），挂在 widget.props.refConfig */
@@ -119,6 +143,8 @@ export interface TableColumnDesign {
   events: FormWidgetEvent[];
   autoFill?: string;
   autoFillJson?: string;
+  /** 表尾统计方式：'' 不统计 / sum 求和 / avg 平均 / count 计数 / max 最大 / min 最小 */
+  statType?: '' | 'avg' | 'count' | 'max' | 'min' | 'sum';
 }
 
 export interface TableDesign {
@@ -356,12 +382,44 @@ export const WIDGET_CATALOG: Array<{
     desc: '多面板标签页，每个面板为一个分组块',
   },
   {
+    kind: 'tableContainer',
+    label: '表格容器',
+    icon: '⊞',
+    group: '布局容器',
+    layout: true,
+    desc: '静态行列布局网格，内部可继续放置字段与容器',
+  },
+  {
     kind: 'title',
     label: '标题栏',
     icon: '▮',
     group: '展示组件',
     layout: true,
     desc: '分组标题栏，支持背景色/字号/侧边色条',
+  },
+  {
+    kind: 'image',
+    label: '图像',
+    icon: '🖼',
+    group: '展示组件',
+    layout: true,
+    desc: '展示图片，可配置宽高与圆角',
+  },
+  {
+    kind: 'button',
+    label: '按钮',
+    icon: '🔘',
+    group: '展示组件',
+    layout: true,
+    desc: '操作按钮，点击可触发已配置事件脚本',
+  },
+  {
+    kind: 'dataTable',
+    label: '业务表格',
+    icon: '▦',
+    group: '展示组件',
+    layout: true,
+    desc: '绑定已有子表的只读数据表格',
   },
   {
     kind: 'divider',
@@ -776,6 +834,8 @@ function applyContainerDefaults(widget: DesignWidget) {
   if (!widget.label && widget.widgetType === 'card') widget.label = '卡片';
   if (!widget.label && widget.widgetType === 'tabs') widget.label = '标签页';
   if (!widget.label && widget.widgetType === 'title') widget.label = '标题';
+  if (!widget.label && widget.widgetType === 'tableContainer')
+    widget.label = '表格容器';
 }
 
 function normalizeColumn(c: FormFieldModel, index: number): TableColumnDesign {
@@ -798,6 +858,12 @@ function normalizeColumn(c: FormFieldModel, index: number): TableColumnDesign {
     events: Array.isArray(c.events) ? c.events : [],
     autoFill: c.autoFill,
     autoFillJson: c.autoFillJson,
+    statType:
+      (['sum', 'avg', 'count', 'max', 'min'] as const).includes(
+        c.statType as any,
+      )
+        ? ((c.statType as any) as TableColumnDesign['statType'])
+        : '',
   };
 }
 
@@ -1010,14 +1076,14 @@ export function removeWidgetRecursive(
   return false;
 }
 
-/** 递归收集非容器字段（剔除容器节点本身与 divider）。 */
+/** 递归收集可绑定字段（剔除容器节点、纯展示/动作控件与分割线）。 */
 export function flattenFormWidgets(list: DesignWidget[]): DesignWidget[] {
   const out: DesignWidget[] = [];
   const walk = (nodes: DesignWidget[]) => {
     for (const w of nodes) {
       if (isContainerKind(w.widgetType)) {
         if (w.children?.length) walk(w.children);
-      } else if (w.widgetType !== 'divider') {
+      } else if (!isNonFieldKind(w.widgetType)) {
         out.push(w);
       }
     }
@@ -1057,6 +1123,7 @@ function columnJson(c: TableColumnDesign) {
     events: c.events,
     isList: true,
     showOrder: 0,
+    statType: c.statType || undefined,
     autoFill: c.autoFill || undefined,
     autoFillJson: c.autoFillJson || undefined,
   };

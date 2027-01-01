@@ -10,6 +10,7 @@ import type {
 import type {
   FormFieldModel,
   FormOperation,
+  FormSubTable,
   OnlineDictVO,
 } from '#/api/online/types';
 
@@ -35,6 +36,7 @@ import {
   FILTER_TYPE_OPTIONS,
   findWidgetRecursive,
   isContainerKind,
+  isNonFieldKind,
   WIDGET_CATALOG,
 } from './types';
 
@@ -44,6 +46,8 @@ const props = defineProps<{
   dicts: OnlineDictVO[];
   doc: FormDesignDoc;
   selection: { key?: string; kind: string };
+  /** 当前表单已配置的子表（业务表格控件绑定用，只读选择） */
+  subTables?: FormSubTable[];
 }>();
 
 /** 详情视图：编辑态属性置灰，结构/绑定仍可配置 */
@@ -86,6 +90,23 @@ const widgetModel = computed<FormFieldModel | undefined>(() =>
 
 const isRefWidget = computed(() =>
   widget.value ? REF_WIDGETS.has(widget.value.widgetType) : false,
+);
+
+/** 纯展示/动作类控件（image/button/dataTable 等），走独立属性面板分支 */
+const isDisplayWidget = computed(() =>
+  widget.value ? isNonFieldKind(widget.value.widgetType) : false,
+);
+
+const subTableOptions = computed(() =>
+  (props.subTables || []).map((s) => ({
+    label: `${s.title}${s.tableName ? `（${s.tableName}）` : ''}`,
+    value: s.edgeId,
+  })),
+);
+
+/** 当前绑定的子表（业务表格控件只读列清单）。 */
+const boundSubTable = computed(() =>
+  (props.subTables || []).find((s) => s.edgeId === widget.value?.props?.subTableKey),
 );
 
 /** 引用配置（挂在 widget.props.refConfig，缺失时惰性创建） */
@@ -361,6 +382,112 @@ function removeTableOp(index: number) {
         <div class="field-tip">
           容器内部可继续拖入字段或子容器；标签页的每个面板本身是一个分组块。
         </div>
+      </ElForm>
+    </template>
+
+    <!-- 纯展示 / 动作控件（image / button / dataTable） -->
+    <template v-else-if="widget && isDisplayWidget">
+      <div class="panel-head">
+        <span class="panel-type">展示组件</span>
+        <span class="panel-title">{{ widget.label }}</span>
+      </div>
+      <ElForm label-position="top" size="small" class="prop-form">
+        <ElFormItem v-if="widget.widgetType === 'image'" label="图片地址">
+          <ElInput
+            v-model="widget.props.url"
+            placeholder="https://... 或上传后返回的地址"
+          />
+        </ElFormItem>
+        <template v-if="widget.widgetType === 'image'">
+          <ElFormItem label="宽度">
+            <ElInput
+              v-model="widget.props.width"
+              placeholder="如 100% / 240px"
+            />
+          </ElFormItem>
+          <ElFormItem label="高度">
+            <ElInput
+              v-model="widget.props.height"
+              placeholder="如 160px"
+            />
+          </ElFormItem>
+          <ElFormItem label="圆角（px）">
+            <ElInputNumber
+              v-model="widget.props.round"
+              :min="0"
+              :max="48"
+              controls-position="right"
+              class="w-full"
+            />
+          </ElFormItem>
+        </template>
+
+        <template v-if="widget.widgetType === 'button'">
+          <ElFormItem label="按钮文案">
+            <ElInput v-model="widget.props.text" placeholder="按钮显示文字" />
+          </ElFormItem>
+          <ElFormItem label="按钮类型">
+            <ElSelect v-model="widget.props.btnType">
+              <ElOption label="主要" value="primary" />
+              <ElOption label="默认" value="default" />
+              <ElOption label="成功" value="success" />
+              <ElOption label="警告" value="warning" />
+              <ElOption label="危险" value="danger" />
+              <ElOption label="信息" value="info" />
+            </ElSelect>
+          </ElFormItem>
+          <div class="switch-row">
+            <span>禁用状态</span>
+            <ElSwitch v-model="widget.props.disabled" size="small" />
+          </div>
+          <div class="field-tip">
+            按钮点击仅触发已配置的「点击」事件脚本；不内置跳转或危险操作。
+          </div>
+        </template>
+
+        <template v-if="widget.widgetType === 'dataTable'">
+          <ElFormItem label="表格标题">
+            <ElInput v-model="widget.props.title" placeholder="表格标题" />
+          </ElFormItem>
+          <ElFormItem label="绑定子表">
+            <ElSelect
+              v-model="widget.props.subTableKey"
+              clearable
+              filterable
+              placeholder="选择当前表单已配置的子表"
+            >
+              <ElOption
+                v-for="opt in subTableOptions"
+                :key="opt.value"
+                :label="opt.label"
+                :value="opt.value"
+              />
+            </ElSelect>
+          </ElFormItem>
+          <ElFormItem v-if="boundSubTable" label="展示列">
+            <ElSelect
+              v-model="widget.props.columnKeys"
+              collapse-tags
+              collapse-tags-tooltip
+              filterable
+              multiple
+              placeholder="默认展示全部列，可勾选要展示的列"
+            >
+              <ElOption
+                v-for="col in boundSubTable.columns"
+                :key="col.fieldKey || col.key"
+                :label="col.label || col.fieldKey || col.key"
+                :value="col.fieldKey || col.key || ''"
+              />
+            </ElSelect>
+          </ElFormItem>
+          <div v-if="boundSubTable" class="field-tip">
+            子表全部列：{{ boundSubTable.columns.map((c) => c.label || c.fieldKey).join('、') || '子表暂未配置列' }}
+          </div>
+          <div v-else class="field-tip">
+            未绑定子表时运行时仅展示结构占位；绑定后可按项目部门任务等子表列配置展示列。
+          </div>
+        </template>
       </ElForm>
     </template>
 
@@ -656,6 +783,16 @@ function removeTableOp(index: number) {
           <span>显示该列</span>
           <ElSwitch v-model="column.show" size="small" />
         </div>
+        <ElFormItem label="表尾统计">
+          <ElSelect v-model="column.statType" clearable>
+            <ElOption label="不统计" value="" />
+            <ElOption label="求和 SUM" value="sum" />
+            <ElOption label="平均 AVG" value="avg" />
+            <ElOption label="计数 COUNT" value="count" />
+            <ElOption label="最大 MAX" value="max" />
+            <ElOption label="最小 MIN" value="min" />
+          </ElSelect>
+        </ElFormItem>
         <ElFormItem label="绑定字典">
           <ElSelect v-model="column.dictCode" clearable filterable>
             <ElOption

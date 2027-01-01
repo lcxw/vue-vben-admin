@@ -10,22 +10,24 @@ import { EVENT_CATALOG, uid } from './types';
 
 const props = defineProps<{
   events: FormWidgetEvent[];
-  kind: 'column' | 'condition' | 'form' | 'leftTree';
+  kind: 'column' | 'condition' | 'form' | 'leftTree' | 'widget';
 }>();
 
 const catalog = computed(() => EVENT_CATALOG[props.kind] || []);
 const testResult = ref('');
+const testError = ref('');
 
 const contextLabel = computed(() => {
   switch (props.kind) {
     case 'column': {
       return '当前列：row（行数据）、value（单元格值）';
     }
-    case 'condition': {
-      return '当前条件：form（全部条件值）、value（本条件值）';
+    case 'condition':
+    case 'widget': {
+      return '当前控件：form（全部值）、value（本控件值）、oldValue（变更前值）';
     }
     case 'form': {
-      return '整张表单：form、rows / total（查询后）、user（当前用户）；生命周期 afterCreate/beforeSave/afterSave 等';
+      return '整张表单：form、rows / total（查询后）、user（当前用户）；生命周期 afterCreate/formCreated/beforeCommitFormData/beforeSave/afterSave 等';
     }
     case 'leftTree': {
       return '左侧树：value（节点值）、form';
@@ -71,10 +73,13 @@ function test(code: string) {
     ElMessage.warning('请先填写脚本');
     return;
   }
+  testError.value = '';
+  testResult.value = '';
   const logs: string[] = [];
   const scope: any = {
     form: { type: 'contract', status: 'locked', keyword: '测试' },
     value: props.kind === 'leftTree' ? 'east' : '测试值',
+    oldValue: '旧值',
     row: { id: 1, name: '示例行' },
     rows: [{ id: 1 }],
     total: 1,
@@ -93,6 +98,11 @@ function test(code: string) {
     },
   };
   const result = runScript(event.script, scope);
+  if (scope.__lastError) {
+    testError.value = scope.__lastError;
+    ElMessage.error('脚本执行失败，详情见下方');
+    return;
+  }
   testResult.value = `返回：${JSON.stringify(result)}${
     logs.length > 0 ? `\n调用：${logs.join('；')}` : ''
   }`;
@@ -162,6 +172,7 @@ function test(code: string) {
       </div>
     </div>
 
+    <pre v-if="testError" class="test-result test-error">报错：{{ testError }}</pre>
     <pre v-if="testResult" class="test-result">{{ testResult }}</pre>
   </div>
 </template>
@@ -330,5 +341,9 @@ function test(code: string) {
   white-space: pre-wrap;
   background: #1e1e1e;
   border-radius: 4px;
+}
+
+.test-error {
+  color: #f56c6c;
 }
 </style>

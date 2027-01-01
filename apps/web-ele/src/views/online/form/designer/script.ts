@@ -40,10 +40,13 @@ export function runScript(script: string | undefined, scope: ScriptScope): any {
     const fn = new Function('ctx', `with (ctx) {\n${script}\n}`);
     return fn(scope);
   } catch (error: any) {
+    const message: string = error?.message ?? String(error);
     console.error('[online-form] 事件脚本执行失败:', error, script);
-    const message = scope?.message;
-    if (typeof message === 'function') {
-      message?.(`脚本执行失败：${error?.message ?? error}`, 'error');
+    // 把最近一次错误挂到作用域上，便于设计器试运行面板回显可读提示。
+    (scope as Record<string, any>).__lastError = message;
+    const notify = scope?.message;
+    if (typeof notify === 'function') {
+      notify?.(`脚本执行失败：${message}`, 'error');
     }
     return undefined;
   }

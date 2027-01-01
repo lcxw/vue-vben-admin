@@ -69,7 +69,7 @@ import {
   fireEvent,
   styleToObject,
 } from '../form/designer/script';
-import { isContainerKind } from '../form/designer/types';
+import { isContainerKind, isNonFieldKind } from '../form/designer/types';
 import FormRuntimeNode from './components/FormRuntimeNode.vue';
 import QueryPage from './components/QueryPage.vue';
 import {
@@ -197,14 +197,14 @@ const listFields = computed<FormFieldModel[]>(() =>
     ? render.value.design.tableWidget.tableColumnList
     : (render.value?.design?.widgetList ?? []).filter((f) => f.isList),
 );
-/** 递归展平字段（容器节点本身剔除，容器内字段参与回填/校验/保存）。 */
+/** 递归展平字段（容器节点、纯展示/动作控件、分割线剔除；容器内字段参与回填/校验/保存）。 */
 function flattenRuntimeWidgets(list: FormFieldModel[]): FormFieldModel[] {
   const out: FormFieldModel[] = [];
   const walk = (nodes: FormFieldModel[]) => {
     for (const n of nodes) {
       if (isContainerKind(n.widgetType)) {
         if (n.childWidgetList?.length) walk(n.childWidgetList);
-      } else if (n.widgetType !== 'divider') {
+      } else if (!isNonFieldKind(n.widgetType)) {
         out.push(n);
       }
     }
@@ -216,6 +216,10 @@ function flattenRuntimeWidgets(list: FormFieldModel[]): FormFieldModel[] {
 /** 渲染用根节点（保留容器层级，模板递归渲染）。 */
 const rootWidgets = computed<FormFieldModel[]>(
   () => render.value?.design?.widgetList ?? [],
+);
+/** 根层存在递归容器时，详情网格改为块级纵向堆叠，避免多容器被并排挤压。 */
+const hasRootContainers = computed(() =>
+  rootWidgets.value.some((f) => isContainerKind(String(f.widgetType || ''))),
 );
 const formFields = computed<FormFieldModel[]>(() =>
   flattenRuntimeWidgets(rootWidgets.value),
@@ -638,6 +642,8 @@ const helpers: RuntimeHelpers = {
       : (fieldLabelMap.value[fieldCol(f)] ??
         refLabelMap.value[fieldCol(f)] ??
         ''),
+  subTables: () => subTables.value,
+  subRowsOf: (edgeId) => subRowsMap.value[edgeId] ?? [],
 };
 
 async function load() {
@@ -948,6 +954,7 @@ function clearRef(rs: FormRefSelect) {
 // ---- 编辑表单（主子表：主表区 + 从表 Tabs，借鉴橙单编辑页产品形态） ----
 async function loadForEdit() {
   const pk = route.query.pk as string;
+  fireEvent(render.value?.design?.formEventList, 'beforeLoadFormData', editScope());
   if (pk) {
     detailLoading.value = true;
     try {
@@ -967,7 +974,17 @@ async function loadForEdit() {
       await loadAllSubRows(subTableData);
       fireEvent(
         render.value?.design?.formEventList,
+        'afterLoadFormData',
+        editScope(),
+      );
+      fireEvent(
+        render.value?.design?.formEventList,
         'afterCreate',
+        editScope(),
+      );
+      fireEvent(
+        render.value?.design?.formEventList,
+        'formCreated',
         editScope(),
       );
     } catch (error: any) {
@@ -981,6 +998,7 @@ async function loadForEdit() {
     fieldLabelMap.value = {};
     applyAutoFillDefaults(true);
     fireEvent(render.value?.design?.formEventList, 'afterCreate', editScope());
+    fireEvent(render.value?.design?.formEventList, 'formCreated', editScope());
     if (isDetail.value) ElMessage.warning('请从列表页点击「详情」进入');
   }
 }
@@ -1166,6 +1184,22 @@ async function deleteSubRow(sub: FormSubTable, row: Record<string, unknown>) {
  * 汇总从表草稿行到保存载荷：key = 从表表名(1:N) / 桥接表名(M:N)；
  * 没有任何可提交的从表行时返回 undefined（JSON 存储模式/旧协议不传该字段）。
  */
+/** 把行内任意 ISO UTC 时间串按本地时区转为后端可写入的日期/时间文本（隐藏列也能覆盖）。 */
+function normalizeIsoDateValues(row: Record<string, any>) {
+  for (const [key, value] of Object.entries(row)) {
+    if (typeof value !== 'string') continue;
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$/.test(value)) {
+      continue;
+    }
+    const date = dayjs(value);
+    if (!date.isValid()) continue;
+    row[key] =
+      /time|_at$/i.test(key)
+        ? date.format('YYYY-MM-DD HH:mm:ss')
+        : date.format('YYYY-MM-DD');
+  }
+}
+
 function buildSubTablePayload(): RunSubTablePayload | undefined {
   const payload: RunSubTablePayload = {};
   for (const sub of subTables.value) {
@@ -1174,6 +1208,9 @@ function buildSubTablePayload(): RunSubTablePayload | undefined {
     const rows = (subRowsMap.value[sub.edgeId] ?? []).map((row) => {
       const clean = { ...row };
       Reflect.deleteProperty(clean, '_labels');
+      // 详情回显的从表日期为 ISO 时间串，提交前按列类型转成 YYYY-MM-DD，避免数据库拒绝。
+      normalizePickerDates(clean, sub.columns ?? []);
+      normalizeIsoDateValues(clean);
       return clean;
     });
     if (rows.length > 0) payload[key] = rows;
@@ -1195,6 +1232,12 @@ async function onSaveEdit() {
     ElMessage.warning('保存被表单脚本阻止');
     return;
   }
+  // beforeCommitFormData：数据组装提交前触发，脚本可补全/整理字段（不阻断保存）。
+  fireEvent(
+    render.value?.design?.formEventList,
+    'beforeCommitFormData',
+    editScope(),
+  );
   try {
     const data: Record<string, unknown> = { ...editData.value };
     // 详情回显的内部字段不随主表提交
@@ -1270,11 +1313,30 @@ async function onSubmitFlow() {
 }
 
 function onCancel() {
-  const back = render.value
+  const currentId = effectiveFormId.value;
+  const cached = render.value
     ? sessionStorage.getItem(`backForm_${render.value.formId}`)
     : null;
-  if (back)
-    void router.push({ name: 'OnlineFormRun', query: { formId: back } });
+  // 同页面兄弟查询表单：pageRole=query 或 viewType=1；排除自身避免死循环。
+  const queryForm = (render.value?.forms ?? []).find(
+    (f) =>
+      f.formId &&
+      f.formId !== currentId &&
+      (f.pageRole === 'query' || f.viewType === 1),
+  );
+  const targetId = cached || queryForm?.formId;
+  if (targetId && targetId !== currentId) {
+    void router.push({
+      name: 'OnlineFormRun',
+      query: {
+        formId: targetId,
+        ...(queryForm?.pageRole ? { pageRole: queryForm.pageRole } : {}),
+      },
+    });
+    return;
+  }
+  // 找不到可返回的查询表单时回退历史记录；无历史时停留当前页。
+  if (window.history.length > 1) router.back();
 }
 
 watch(
@@ -1434,7 +1496,10 @@ onMounted(load);
         <!-- 详情页面（只读展示 + 从表只读 Tabs） -->
         <template v-else-if="isDetail">
           <div v-loading="detailLoading" class="fr-detail">
-            <div class="fr-detail-grid">
+            <div
+              class="fr-detail-grid"
+              :class="{ 'is-recursive': hasRootContainers }"
+            >
               <FormRuntimeNode
                 v-for="f in rootWidgets"
                 :key="f.fieldKey ?? f.key"
@@ -2053,19 +2118,33 @@ onMounted(load);
   border-radius: 8px;
 }
 
+/* 根层含递归容器：改为块级纵向堆叠，容器自身再内部排布，避免被网格并排挤压。 */
+.fr-detail-grid.is-recursive {
+  display: block;
+}
+
+.fr-detail-grid.is-recursive > .rt-container {
+  margin-bottom: 16px;
+}
+
 .fr-detail-item {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  flex-direction: row;
+  gap: 8px;
+  align-items: baseline;
 }
 
 .fr-di-label {
+  flex: none;
+  min-width: 90px;
   font-size: 12px;
-  color: var(--el-text-color-secondary);
+  color: #909399;
 }
 
 .fr-di-value {
+  flex: 1;
   font-size: 14px;
+  color: #303133;
   word-break: break-all;
 }
 

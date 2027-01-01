@@ -399,7 +399,9 @@ const selectedKey = computed(() =>
     : undefined,
 );
 
-const eventKind = computed<'column' | 'condition' | 'form' | 'leftTree'>(() => {
+const eventKind = computed<
+  'column' | 'condition' | 'form' | 'leftTree' | 'widget'
+>(() => {
   if (selection.value.kind === 'condition') return 'condition';
   if (selection.value.kind === 'column') return 'column';
   if (selection.value.kind === 'leftTree') return 'leftTree';
@@ -761,9 +763,20 @@ function addWidgetKind(kind: string, parentKey?: string) {
     } else if (kindTyped === 'card') {
       widget.props = { bordered: true, shadow: 'never' };
       widget.span = 24;
-    } else if (kindTyped === 'block') {
+    } else if (kindTyped === 'tableContainer') {
+      widget.span = 24;
+    } else {
       widget.span = 24;
     }
+  } else if (kindTyped === 'image') {
+    widget.props = { url: '', width: '', height: '', round: 0 };
+    widget.span = 12;
+  } else if (kindTyped === 'button') {
+    widget.props = { text: '按钮', btnType: 'primary', disabled: false };
+    widget.span = 12;
+  } else if (kindTyped === 'dataTable') {
+    widget.props = { subTableKey: '', title: '' };
+    widget.span = 24;
   }
   const parent = resolveTargetParent(parentKey);
   (parent ?? doc.value.widgetList).push(widget);
@@ -1693,6 +1706,7 @@ onMounted(() => {
             :dicts="dicts"
             :doc="doc"
             :selection="selection"
+            :sub-tables="subTables"
           />
           <EventPanel
             v-else-if="doc && activeTab === 'event'"

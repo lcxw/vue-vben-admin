@@ -1,11 +1,22 @@
 <script lang="ts" setup>
 import type { RefMeta } from '../../run/meta';
 
-import type { FormFieldModel, FormRefSelect } from '#/api/online/types';
+import type {
+  FormFieldModel,
+  FormRefSelect,
+  FormSubTable,
+} from '#/api/online/types';
 
 import { computed } from 'vue';
 
-import { ElButton, ElFormItem, ElInput, ElTabPane, ElTabs } from 'element-plus';
+import {
+  ElButton,
+  ElFormItem,
+  ElImage,
+  ElInput,
+  ElTabPane,
+  ElTabs,
+} from 'element-plus';
 
 import RunWidget from '../../form/designer/RunWidget.vue';
 import { styleToObject } from '../../form/designer/script';
@@ -22,6 +33,10 @@ export interface RuntimeHelpers {
   readonlyAutofill: (field: FormFieldModel) => boolean;
   valueOf: (field: FormFieldModel) => any;
   visible: (field: FormFieldModel) => boolean;
+  /** 当前表单子表清单（业务表格控件绑定用） */
+  subTables?: () => FormSubTable[];
+  /** 按子表 edgeId 取只读行数据（业务表格控件用） */
+  subRowsOf?: (edgeId: string) => any[];
 }
 
 const props = withDefaults(
@@ -71,6 +86,40 @@ const titleStyle = computed(() => {
 });
 const showBar = computed(() => props.field.props?.showBar !== false);
 
+const imageProps = computed(() => props.field.props || {});
+const imageStyle = computed(() => ({
+  width: imageProps.value.width || undefined,
+  height: imageProps.value.height || undefined,
+  borderRadius: imageProps.value.round ? `${imageProps.value.round}px` : undefined,
+}));
+
+const buttonProps = computed(() => props.field.props || {});
+
+const boundSubTable = computed(() => {
+  const key = props.field.props?.subTableKey;
+  const list = props.helpers.subTables?.() ?? [];
+  if (!key) return undefined;
+  return (
+    list.find((s) => s.edgeId === key) || list.find((s) => s.tableName === key)
+  );
+});
+const boundColumns = computed(() => {
+  const all = boundSubTable.value?.columns ?? [];
+  const keys = props.field.props?.columnKeys;
+  if (!Array.isArray(keys) || keys.length === 0) return all;
+  const picked = new Set(keys.map(String));
+  const filtered = all.filter((c) => picked.has(String(c.fieldKey || c.key)));
+  return filtered.length > 0 ? filtered : all;
+});
+const boundRows = computed(() => {
+  if (!boundSubTable.value || !props.helpers.subRowsOf) return [];
+  return props.helpers.subRowsOf(boundSubTable.value.edgeId) || [];
+});
+
+function onButtonClick() {
+  emit('click', props.field);
+}
+
 function onChange(v: any, extra?: any) {
   emit('change', props.field, v, extra);
 }
@@ -78,9 +127,65 @@ function onChange(v: any, extra?: any) {
 
 <template>
   <template v-if="visible">
+    <!-- 图像 -->
+    <div v-if="kind === 'image'" class="rt-display">
+      <ElImage
+        v-if="imageProps.url"
+        :src="imageProps.url"
+        :style="imageStyle"
+        fit="cover"
+        class="rt-image"
+      />
+      <div v-else class="rt-mini-empty">未配置图片</div>
+    </div>
+
+    <!-- 按钮：仅触发已配置的点击事件，不内置跳转/危险动作 -->
+    <div v-else-if="kind === 'button'" class="rt-display">
+      <ElButton
+        :type="(buttonProps.btnType as any) || 'primary'"
+        :disabled="Boolean(buttonProps.disabled)"
+        size="small"
+        @click="onButtonClick"
+      >
+        {{ buttonProps.text || field.label }}
+      </ElButton>
+    </div>
+
+    <!-- 业务表格：绑定已有子表的只读数据 -->
+    <div v-else-if="kind === 'dataTable'" class="rt-data-table">
+      <div v-if="field.props?.title" class="rt-container__head">
+        {{ field.props.title }}
+      </div>
+      <table v-if="boundSubTable" class="rt-mini-table">
+        <thead>
+          <tr>
+            <th v-for="c in boundColumns" :key="c.fieldKey || c.key">
+              {{ c.label }}
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="(row, ri) in boundRows" :key="ri">
+            <td v-for="c in boundColumns" :key="c.fieldKey || c.key">
+              {{ row[c.fieldKey || ''] ?? '-' }}
+            </td>
+          </tr>
+          <tr v-if="!boundRows.length">
+            <td
+              :colspan="boundColumns.length"
+              class="rt-mini-empty"
+            >
+              暂无数据
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <div v-else class="rt-mini-empty">未绑定子表</div>
+    </div>
+
     <!-- 编辑态字段 -->
     <ElFormItem
-      v-if="!container && mode === 'edit'"
+      v-else-if="!container && mode === 'edit'"
       :label="field.label"
       :required="field.required"
       :label-width="
@@ -145,9 +250,9 @@ function onChange(v: any, extra?: any) {
       <span class="fr-di-value">{{ helpers.displayLabel(field) || '-' }}</span>
     </div>
 
-    <!-- 基础块 / 卡片 -->
+    <!-- 基础块 / 卡片 / 表格容器 -->
     <div
-      v-else-if="kind === 'block' || kind === 'card'"
+      v-else-if="kind === 'block' || kind === 'card' || kind === 'tableContainer'"
       class="rt-container"
       :class="`rt-${kind}`"
     >
@@ -298,5 +403,70 @@ function onChange(v: any, extra?: any) {
 
 .fr-ref-select .el-input {
   flex: 1;
+}
+
+.rt-display {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  margin-bottom: 16px;
+}
+
+.rt-image {
+  max-width: 100%;
+}
+
+.rt-data-table {
+  margin-bottom: 16px;
+}
+
+.rt-mini-table {
+  width: 100%;
+  border-collapse: collapse;
+  border: 1px solid #ebeef5;
+  border-radius: 6px;
+  background: #fff;
+}
+
+.rt-mini-table th,
+.rt-mini-table td {
+  padding: 6px 10px;
+  font-size: 12px;
+  border-bottom: 1px solid #ebeef5;
+  text-align: left;
+}
+
+.rt-mini-table th {
+  color: #606266;
+  background: #f8f8f9;
+}
+
+.rt-mini-empty {
+  padding: 12px;
+  font-size: 12px;
+  color: #909399;
+  text-align: center;
+}
+
+/* 详情字段：标签与值横向对齐（放在递归节点组件内，覆盖平铺/容器内所有层级）。 */
+.fr-detail-item {
+  display: flex;
+  flex-direction: row;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.fr-di-label {
+  flex: none;
+  min-width: 90px;
+  font-size: 12px;
+  color: #909399;
+}
+
+.fr-di-value {
+  flex: 1;
+  font-size: 14px;
+  color: #303133;
+  word-break: break-all;
 }
 </style>
