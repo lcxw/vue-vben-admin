@@ -17,7 +17,8 @@ import {
   updatePermission,
 } from '#/api/system';
 
-import { MENU_TYPE_LABEL, PERM } from '../shared/constants';
+import { MENU_TYPE_LABEL } from './constants';
+import { PERM } from '../shared/constants';
 import FormDialog from '../shared/FormDialog.vue';
 import { confirmAction, usePermission, withFeedback } from '../shared/helpers';
 import { formatLabel, L } from '../shared/labels';

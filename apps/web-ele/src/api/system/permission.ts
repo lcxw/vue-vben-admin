@@ -1,12 +1,22 @@
 import { requestClient } from '#/api/request';
 
 /**
+ * 菜单表单内部类型：在线表单。
+ *
+ * 底层仍是普通菜单（后端 type='MENU'、menu_type=0），额外带 bindType=1
+ * 及 onlinePageId/onlineFormId/extraData 绑定信息，仅用于管理页区分展示。
+ */
+export const MENU_TYPE_ONLINE_FORM = 'onlineForm';
+
+/**
  * 后端 PermissionVO。
  *
  * 菜单与权限点共用 permission 表：
  * type='0' 菜单 / '1' iframe / '2' 外链 / '3' 按钮（权限点）。
  */
 export interface PermissionNode {
+  /** 菜单绑定类型：0-普通路由 1-在线表单页面（低代码） */
+  bindType?: number;
   children?: PermissionNode[];
   code?: string;
   component?: string;
@@ -19,16 +29,28 @@ export interface PermissionNode {
   menuType?: number;
   name?: string;
   openType?: string;
+  onlineFormId?: string;
+  onlinePageId?: string;
   parentId?: string;
   path?: string;
   sortable?: number;
   type?: string;
   updateId?: string;
   updateTime?: string;
+  extraData?: string;
   view?: string;
 }
 
 export type PermissionFormData = Partial<PermissionNode>;
+
+/** GET /online/form/publishedOptions 返回的已发布表单可选项 */
+export interface OnlinePublishedOption {
+  categoryName?: string;
+  pageCode: string;
+  pageId: string;
+  pageName: string;
+  queryViewId: string;
+}
 
 /**
  * 后端 permission 表的 type 是历史字符串：'MENU' / 'BUTTON'（配合 open_type='_iframe'
@@ -56,21 +78,32 @@ export function normalizePermissionNode(node: PermissionNode): PermissionNode {
       type = '0';
     }
   }
-  return {
+  const normalized: PermissionNode = {
     ...node,
     children: node.children?.map((child) => normalizePermissionNode(child)),
     type,
   };
+  // 在线表单菜单：底层是 MENU + bindType=1，归一到内部类型 onlineForm 以便表单回显。
+  if (
+    normalized.type !== '3' &&
+    (Number(normalized.bindType) === 1 || normalized.onlinePageId)
+  ) {
+    normalized.type = MENU_TYPE_ONLINE_FORM;
+  }
+  return normalized;
 }
 
 /** 管理页内部 type → 后端库里的 type / menu_type / open_type */
 function toBackendPermission(data: PermissionFormData): PermissionFormData {
   const isButton = data.type === '3';
+  const isOnlineForm = data.type === MENU_TYPE_ONLINE_FORM;
   return {
     ...data,
     menuType: isButton ? 3 : 0,
     openType: data.type === '1' ? '_iframe' : (data.openType ?? undefined),
     type: isButton ? 'BUTTON' : 'MENU',
+    // 在线表单菜单固定 bindType=1；其余类型由表单层清理为 0/空。
+    bindType: isOnlineForm ? 1 : (data.bindType ?? 0),
   };
 }
 
@@ -135,4 +168,9 @@ export function getCurrentUserCodes(): Promise<string[]> {
 /** 指定用户权限码：POST /user/permissionCodes 已放到 user.ts，这里保留角色版 */
 export function getPermissionCodesByRole(roleId: string): Promise<string[]> {
   return requestClient.post<string[]>('/permission/roleCodes', { id: roleId });
+}
+
+/** 已发布在线表单下拉：GET /online/form/publishedOptions（登录即可，无菜单权限注解） */
+export function getPublishedOnlineFormOptions(): Promise<OnlinePublishedOption[]> {
+  return requestClient.get<OnlinePublishedOption[]>('/online/form/publishedOptions');
 }

@@ -21,7 +21,7 @@ import {
   bindRolePermissions,
   bindRoleUsers,
   getAllUsers,
-  getPermissionTree,
+  getPermissionList,
   getRolePermissionIds,
   getRoleUserIds,
 } from '#/api/system';
@@ -54,6 +54,40 @@ const title = computed(() =>
     : `${L.role.assignUser} - ${props.role?.name ?? ''}`,
 );
 
+/**
+ * 把 /permission/list 的平铺权限组装成树。
+ *
+ * 不能直接用 /permission/permissionTree：它返回的是「当前登录用户所属角色」的权限树，
+ * 新增但尚未授权给当前操作者的菜单不会出现在里面，导致角色授权界面无法勾选新菜单。
+ */
+function buildPermissionTree(flat: PermissionNode[]): PermissionNode[] {
+  const map = new Map<string, PermissionNode>();
+  for (const node of flat) {
+    map.set(String(node.id), { ...node, children: [] });
+  }
+  const roots: PermissionNode[] = [];
+  for (const node of map.values()) {
+    const parent = node.parentId ? map.get(String(node.parentId)) : undefined;
+    if (parent) {
+      parent.children!.push(node);
+    } else {
+      roots.push(node);
+    }
+  }
+  const sortNodes = (list: PermissionNode[]): void => {
+    list.sort((a, b) => (a.sortable ?? 0) - (b.sortable ?? 0));
+    for (const node of list) {
+      if (node.children?.length) {
+        sortNodes(node.children);
+      } else {
+        node.children = undefined;
+      }
+    }
+  };
+  sortNodes(roots);
+  return roots;
+}
+
 const loading = ref(false);
 const saving = ref(false);
 const permissionNodes = ref<PermissionNode[]>([]);
@@ -81,11 +115,11 @@ async function loadData() {
   loading.value = true;
   try {
     if (props.mode === 'permission') {
-      const [tree, ids] = await Promise.all([
-        getPermissionTree(),
+      const [all, ids] = await Promise.all([
+        getPermissionList(),
         getRolePermissionIds(roleId),
       ]);
-      permissionNodes.value = tree ?? [];
+      permissionNodes.value = buildPermissionTree(all ?? []);
       selectedPermissionIds.value = (ids ?? []).map(String);
     } else {
       const [all, ids] = await Promise.all([
