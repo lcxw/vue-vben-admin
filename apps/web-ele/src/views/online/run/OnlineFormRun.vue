@@ -647,11 +647,11 @@ const helpers: RuntimeHelpers = {
 };
 
 async function load() {
-  if (!effectiveFormId.value) return;
+  if (!effectiveFormId.value && !pageCode.value) return;
   loading.value = true;
   try {
     render.value = await renderFormRuntime(
-      effectiveFormId.value,
+      effectiveFormId.value || '',
       pageCode.value,
     );
     await loadCurrentUser();
@@ -1350,10 +1350,7 @@ function onCancel() {
   if (window.history.length > 1) router.back();
 }
 
-watch(
-  () => effectiveFormId.value,
-  () => void load(),
-);
+watch([() => effectiveFormId.value, () => pageCode.value], () => void load());
 onMounted(load);
 </script>
 
