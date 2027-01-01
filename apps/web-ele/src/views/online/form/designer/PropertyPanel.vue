@@ -122,19 +122,38 @@ interface DataTableColDraft {
   visible: boolean;
 }
 
-/** 业务表格列草稿：子表列 + props.columns 合并，仅用于面板回显，不直接回写。 */
+/** 业务表格列草稿：按完整列清单的最终顺序回显（含隐藏列），不直接回写。 */
 const colDrafts = computed<DataTableColDraft[]>(() => {
   const all = boundSubTable.value?.columns ?? [];
   const cfgs = Array.isArray(widget.value?.props?.columns)
     ? (widget.value.props.columns as DataTableColumnConfig[])
     : [];
-  return all.map((col) => {
+  const byKey = new Map(
+    all.map((col) => [String(col.fieldKey || col.key || ''), col]),
+  );
+  const byField = new Map(cfgs.map((c) => [c.fieldKey, c]));
+  const order: string[] = [];
+  const seen = new Set<string>();
+  for (const cfg of cfgs) {
+    if (cfg?.fieldKey && byKey.has(cfg.fieldKey) && !seen.has(cfg.fieldKey)) {
+      seen.add(cfg.fieldKey);
+      order.push(cfg.fieldKey);
+    }
+  }
+  for (const col of all) {
     const fieldKey = String(col.fieldKey || col.key || '');
-    const cfg = cfgs.find((c) => c.fieldKey === fieldKey);
+    if (!seen.has(fieldKey)) {
+      seen.add(fieldKey);
+      order.push(fieldKey);
+    }
+  }
+  return order.map((fieldKey) => {
+    const col = byKey.get(fieldKey);
+    const cfg = byField.get(fieldKey);
     return {
       fieldKey,
-      sourceLabel: col.label || fieldKey,
-      label: cfg?.label ?? (col.label || ''),
+      sourceLabel: col?.label || fieldKey,
+      label: cfg?.label ?? (col?.label || ''),
       width:
         typeof cfg?.width === 'number' && cfg.width > 0 ? cfg.width : undefined,
       align: cfg?.align || '',
@@ -143,11 +162,45 @@ const colDrafts = computed<DataTableColDraft[]>(() => {
   });
 });
 
-function ensureColumnCfg(fieldKey: string): DataTableColumnConfig | undefined {
+/**
+ * 确保 `props.columns` 为当前绑定子表的完整列清单：
+ * 保留当前子表有效列的已有配置及其顺序，丢弃旧子表遗留项，按子表顺序补齐缺失列（默认可见）。
+ */
+function ensureFullColumns(): DataTableColumnConfig[] {
   const w = widget.value;
-  if (!w) return undefined;
-  if (!Array.isArray(w.props.columns)) w.props.columns = [];
-  const list = w.props.columns as DataTableColumnConfig[];
+  if (!w) return [];
+  const all = boundSubTable.value?.columns ?? [];
+  const validKeys = new Set(
+    all.map((col) => String(col.fieldKey || col.key || '')),
+  );
+  const existing = Array.isArray(w.props.columns)
+    ? (w.props.columns as DataTableColumnConfig[])
+    : [];
+  const next: DataTableColumnConfig[] = [];
+  const seen = new Set<string>();
+  for (const cfg of existing) {
+    if (
+      cfg?.fieldKey &&
+      validKeys.has(cfg.fieldKey) &&
+      !seen.has(cfg.fieldKey)
+    ) {
+      seen.add(cfg.fieldKey);
+      next.push(cfg);
+    }
+  }
+  for (const col of all) {
+    const fieldKey = String(col.fieldKey || col.key || '');
+    if (!seen.has(fieldKey)) {
+      seen.add(fieldKey);
+      next.push({ fieldKey, visible: true });
+    }
+  }
+  w.props.columns = next;
+  return next;
+}
+
+function ensureColumnCfg(fieldKey: string): DataTableColumnConfig | undefined {
+  const list = ensureFullColumns();
   let cfg = list.find((c) => c.fieldKey === fieldKey);
   if (!cfg) {
     cfg = { fieldKey, visible: true };
@@ -160,6 +213,15 @@ function ensureColumnCfg(fieldKey: string): DataTableColumnConfig | undefined {
 function patchColumn(fieldKey: string, patch: Partial<DataTableColumnConfig>) {
   const cfg = ensureColumnCfg(fieldKey);
   if (cfg) Object.assign(cfg, patch);
+}
+
+/** 上移/下移：交换相邻项顺序并整体写回 props.columns 数组顺序。 */
+function moveColumn(index: number, delta: number) {
+  const list = ensureFullColumns();
+  const to = index + delta;
+  if (to < 0 || to >= list.length) return;
+  const [item] = list.splice(index, 1);
+  if (item) list.splice(to, 0, item);
 }
 
 /** 恢复默认：清空自定义列配置与旧版展示列选择。 */
@@ -548,16 +610,42 @@ function removeTableOp(index: number) {
 
             <div class="dt-col-head">
               <span>列配置</span>
-              <button class="mini-btn" @click="resetDataTableColumns">
+              <button
+                type="button"
+                class="mini-btn"
+                @click="resetDataTableColumns"
+              >
                 恢复默认
               </button>
             </div>
             <div
-              v-for="draft in colDrafts"
+              v-for="(draft, index) in colDrafts"
               :key="draft.fieldKey"
               class="dt-col-row"
             >
               <div class="dt-col-row__title">
+                <span class="dt-col-reorder">
+                  <button
+                    type="button"
+                    class="op-icon"
+                    :disabled="index === 0"
+                    title="上移"
+                    aria-label="上移"
+                    @click="moveColumn(index, -1)"
+                  >
+                    ↑
+                  </button>
+                  <button
+                    type="button"
+                    class="op-icon"
+                    :disabled="index === colDrafts.length - 1"
+                    title="下移"
+                    aria-label="下移"
+                    @click="moveColumn(index, 1)"
+                  >
+                    ↓
+                  </button>
+                </span>
                 <ElSwitch
                   :model-value="draft.visible"
                   size="small"
@@ -1040,7 +1128,9 @@ function removeTableOp(index: number) {
 
       <div class="op-head">
         <span>操作按钮</span>
-        <button class="mini-btn" @click="addTableOp">＋ 添加</button>
+        <button type="button" class="mini-btn" @click="addTableOp">
+          ＋ 添加
+        </button>
       </div>
       <div class="op-list">
         <div
@@ -1068,13 +1158,24 @@ function removeTableOp(index: number) {
             placeholder="按钮文字"
           />
           <ElSwitch v-model="op.enabled" size="small" />
-          <button class="op-icon" title="上移" @click="moveTableOp(index, -1)">
+          <button
+            type="button"
+            class="op-icon"
+            title="上移"
+            @click="moveTableOp(index, -1)"
+          >
             ↑
           </button>
-          <button class="op-icon" title="下移" @click="moveTableOp(index, 1)">
+          <button
+            type="button"
+            class="op-icon"
+            title="下移"
+            @click="moveTableOp(index, 1)"
+          >
             ↓
           </button>
           <button
+            type="button"
             class="op-icon danger"
             title="删除按钮"
             @click="removeTableOp(index)"
@@ -1432,6 +1533,23 @@ function removeTableOp(index: number) {
   margin-bottom: 6px;
   font-size: 12px;
   color: #606266;
+}
+
+.dt-col-reorder {
+  display: inline-flex;
+  gap: 2px;
+  align-items: center;
+}
+
+.op-icon:disabled {
+  color: #c0c4cc;
+  cursor: not-allowed;
+  background: none;
+}
+
+.op-icon:disabled:hover {
+  color: #c0c4cc;
+  background: none;
 }
 
 .dt-col-row__fields {

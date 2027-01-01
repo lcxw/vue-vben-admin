@@ -88,7 +88,8 @@ export interface DataTableResolvedColumn {
 
 /**
  * 解析业务表格最终列：
- * - `props.columns` 存在时优先按其 `visible !== false` 的顺序渲染（字段须存在于子表列）；
+ * - `props.columns` 存在时，先按配置顺序输出 `visible !== false` 且字段存在于子表列的项；
+ *   再按子表列顺序把未出现在配置中的列作为默认可见列追加到末尾；显式 `visible:false` 不渲染，配置中已不存在于子表的列丢弃；
  * - 否则兼容旧数据：`props.columnKeys` 非空时只显示选中列；
  * - 都未配置时展示子表全部列。
  */
@@ -103,22 +104,37 @@ export function resolveDataTableColumns(
     : [];
 
   if (cfgList.length > 0) {
-    return cfgList
-      .filter((cfg) => cfg && cfg.visible !== false)
-      .map((cfg): DataTableResolvedColumn | undefined => {
-        const col = byKey.get(cfg.fieldKey);
-        if (!col) return undefined;
-        return {
-          fieldKey: cfg.fieldKey,
-          label: cfg.label || col.label || cfg.fieldKey,
-          width:
-            typeof cfg.width === 'number' && cfg.width > 0
-              ? cfg.width
-              : undefined,
-          align: cfg.align || '',
-        };
-      })
-      .filter((c): c is DataTableResolvedColumn => Boolean(c));
+    const resolved: DataTableResolvedColumn[] = [];
+    const seen = new Set<string>();
+    for (const cfg of cfgList) {
+      if (!cfg) continue;
+      const fieldKey = cfg.fieldKey;
+      const col = byKey.get(fieldKey);
+      if (!col || seen.has(fieldKey)) continue;
+      seen.add(fieldKey);
+      if (cfg.visible === false) continue;
+      resolved.push({
+        fieldKey,
+        label: cfg.label || col.label || fieldKey,
+        width:
+          typeof cfg.width === 'number' && cfg.width > 0
+            ? cfg.width
+            : undefined,
+        align: cfg.align || '',
+      });
+    }
+    // 子表中未出现在配置里的列，按子表顺序补齐为默认可见。
+    for (const col of all) {
+      const fieldKey = col.fieldKey || col.key || '';
+      if (seen.has(fieldKey)) continue;
+      seen.add(fieldKey);
+      resolved.push({
+        fieldKey,
+        label: col.label || '',
+        align: '',
+      });
+    }
+    return resolved;
   }
 
   const keys = props?.columnKeys;

@@ -2,6 +2,7 @@
 import type { FormInstance } from 'element-plus';
 
 import type { RuntimeHelpers } from './components/FormRuntimeNode.vue';
+import type { RefMeta } from './meta';
 
 import type { FlowEntryVO } from '#/api/flow';
 /**
@@ -63,7 +64,6 @@ import {
 
 import { confirmAction } from '../../system/shared/helpers';
 import RunWidget from '../form/designer/RunWidget.vue';
-import type { RefMeta } from './meta';
 import {
   evalEventFlag,
   fireEvent,
@@ -868,20 +868,24 @@ const refLabelMap = ref<Record<string, string>>({});
 async function loadRefLabels() {
   for (const rs of refSelects.value) {
     const fkValue = editData.value[rs.fkColumn];
-    if (fkValue && rs.pickFormId && rs.displayColumns.length > 0) {
-      try {
-        const detail = await runDetail(rs.pickFormId, fkValue as string);
-        const firstCol = rs.displayColumns.find(
-          (c) => c.fieldKey && c.fieldKey !== rs.refPkColumn,
-        );
-        if (detail && firstCol?.fieldKey) {
-          refLabelMap.value[rs.fkColumn] = String(
-            detail[firstCol.fieldKey] ?? fkValue,
-          );
-        }
-      } catch {
-        refLabelMap.value[rs.fkColumn] = String(fkValue);
-      }
+    if (!fkValue || !rs.pickFormId || rs.displayColumns.length === 0) continue;
+    try {
+      const res = await runLookup({
+        formId: rs.pickFormId,
+        ids: [String(fkValue)],
+      });
+      const row = (res.rows ?? []).find(
+        (r) => String(r.id ?? r[rs.refPkColumn ?? 'id']) === String(fkValue),
+      );
+      if (!row) continue;
+      const firstCol = rs.displayColumns.find(
+        (c) => c.fieldKey && c.fieldKey !== rs.refPkColumn,
+      );
+      refLabelMap.value[rs.fkColumn] = String(
+        row[firstCol?.fieldKey ?? ''] ?? row._label ?? fkValue,
+      );
+    } catch {
+      refLabelMap.value[rs.fkColumn] = String(fkValue);
     }
   }
 }
@@ -954,7 +958,11 @@ function clearRef(rs: FormRefSelect) {
 // ---- 编辑表单（主子表：主表区 + 从表 Tabs，借鉴橙单编辑页产品形态） ----
 async function loadForEdit() {
   const pk = route.query.pk as string;
-  fireEvent(render.value?.design?.formEventList, 'beforeLoadFormData', editScope());
+  fireEvent(
+    render.value?.design?.formEventList,
+    'beforeLoadFormData',
+    editScope(),
+  );
   if (pk) {
     detailLoading.value = true;
     try {
@@ -1188,15 +1196,18 @@ async function deleteSubRow(sub: FormSubTable, row: Record<string, unknown>) {
 function normalizeIsoDateValues(row: Record<string, any>) {
   for (const [key, value] of Object.entries(row)) {
     if (typeof value !== 'string') continue;
-    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$/.test(value)) {
+    if (
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$/.test(
+        value,
+      )
+    ) {
       continue;
     }
     const date = dayjs(value);
     if (!date.isValid()) continue;
-    row[key] =
-      /time|_at$/i.test(key)
-        ? date.format('YYYY-MM-DD HH:mm:ss')
-        : date.format('YYYY-MM-DD');
+    row[key] = /time|_at$/i.test(key)
+      ? date.format('YYYY-MM-DD HH:mm:ss')
+      : date.format('YYYY-MM-DD');
   }
 }
 
