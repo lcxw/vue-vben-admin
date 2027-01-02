@@ -122,6 +122,23 @@ export const ONLINE_WIDGET_TYPES = [
   { label: '人员选择', value: 'userSelect' },
   { label: '部门选择', value: 'deptSelect' },
   { label: '字典选择', value: 'dictSelect' },
+  { label: '树形下拉选择', value: 'tree' },
+  { label: '数字区间', value: 'numberRange' },
+  { label: '日期区间', value: 'dateRange' },
+  { label: '滑块', value: 'slider' },
+  { label: '颜色选择', value: 'colorPicker' },
+  { label: '输入下拉', value: 'inputSelect' },
+  { label: '级联选择', value: 'cascader' },
+  { label: '按钮单选', value: 'radioButtonGroup' },
+  { label: '评分', value: 'rate' },
+  { label: '步进器', value: 'stepper' },
+  { label: '时间选择', value: 'timePicker' },
+  { label: '时间下拉', value: 'timeSelect' },
+  { label: '日历选择', value: 'calendar' },
+  { label: '穿梭框', value: 'transfer' },
+  { label: '文件上传', value: 'upload' },
+  { label: '富文本编辑', value: 'richEditor' },
+  { label: '签名板', value: 'signature' },
 ] as const;
 
 /** 自动填充类型（R1/R2）：后端保存时统一落值，前端仅展示与预填 */

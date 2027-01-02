@@ -35,6 +35,8 @@ import {
 
 import { autoFillLabel } from '#/api/online/types';
 
+import PresetPropsEditor from './PresetPropsEditor.vue';
+import { hasPresetFields, isPresetKind, withPresetDefaults } from './presets';
 import {
   FILTER_TYPE_OPTIONS,
   findWidgetParent,
@@ -521,6 +523,9 @@ function applyWidgetType(kind: WidgetKind) {
   if (kind === 'dateRange' && !widget.value.props.rangeType) {
     widget.value.props.rangeType = 'daterange';
   }
+  if (isPresetKind(kind)) {
+    widget.value.props = withPresetDefaults(kind, widget.value.props);
+  }
 }
 
 function onDictChange(code?: string) {
@@ -808,6 +813,13 @@ function removeTableOp(index: number) {
           </ElFormItem>
         </template>
 
+        <template v-if="widget.widgetType === 'collapse'">
+          <div class="switch-row">
+            <span>手风琴模式（同时只展开一个面板）</span>
+            <ElSwitch v-model="widget.props.accordion" size="small" />
+          </div>
+        </template>
+
         <template v-if="widget.widgetType === 'title'">
           <div class="switch-row">
             <span>显示侧边色条</span>
@@ -831,7 +843,7 @@ function removeTableOp(index: number) {
         </template>
 
         <div class="field-tip">
-          容器内部可继续拖入字段或子容器；标签页的每个面板本身是一个分组块。
+          容器内部可继续拖入字段或子容器；标签页、折叠面板的每个面板本身是一个分组块。
         </div>
       </ElForm>
     </template>
@@ -843,6 +855,9 @@ function removeTableOp(index: number) {
         <span class="panel-title">{{ widget.label }}</span>
       </div>
       <ElForm label-position="top" size="small" class="prop-form">
+        <ElFormItem v-if="isPresetKind(widget.widgetType)" label="组件名称">
+          <ElInput v-model="widget.label" />
+        </ElFormItem>
         <ElFormItem v-if="widget.widgetType === 'image'" label="图片地址">
           <ElInput
             v-model="widget.props.url"
@@ -1120,6 +1135,11 @@ function removeTableOp(index: number) {
           </div>
         </template>
       </ElForm>
+      <PresetPropsEditor
+        v-if="isPresetKind(widget.widgetType)"
+        :disabled="readonly"
+        :widget="widget"
+      />
     </template>
 
     <!-- 查询条件 -->
@@ -1132,7 +1152,13 @@ function removeTableOp(index: number) {
         详情页为只读预览：占位、必填、默认值等编辑行为属性已置灰，字段绑定与展示仍可配置
       </div>
 
-      <ElCollapse :model-value="['basic', 'query', 'data']">
+      <ElCollapse
+        :model-value="
+          hasPresetFields(widget.widgetType)
+            ? ['basic', 'query', 'data', 'preset']
+            : ['basic', 'query', 'data']
+        "
+      >
         <ElCollapseItem name="basic" title="基础属性">
           <ElForm label-position="top" size="small" class="prop-form">
             <ElFormItem label="显示名称">
@@ -1357,6 +1383,14 @@ function removeTableOp(index: number) {
               }}
             </div>
           </ElForm>
+        </ElCollapseItem>
+
+        <ElCollapseItem
+          v-if="hasPresetFields(widget.widgetType)"
+          name="preset"
+          title="组件属性"
+        >
+          <PresetPropsEditor :disabled="readonly" :widget="widget" />
         </ElCollapseItem>
       </ElCollapse>
     </template>

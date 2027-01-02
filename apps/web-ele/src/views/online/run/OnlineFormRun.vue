@@ -499,14 +499,46 @@ function labelOf(row: Record<string, unknown>, field: FormFieldModel): unknown {
   if (labels && field.fieldKey && field.fieldKey in labels)
     return labels[field.fieldKey];
   const raw = field.fieldKey ? row[field.fieldKey] : undefined;
+  const type = String(field.widgetType || '');
+  const opts = optionsOf(field);
+  const labelFor = (value: any, list: any[] = opts): string | undefined => {
+    for (const o of list) {
+      if (String(o.value) === String(value)) return o.label;
+      if (Array.isArray(o.children) && o.children.length > 0) {
+        const found = labelFor(value, o.children);
+        if (found !== undefined) return found;
+      }
+    }
+    return undefined;
+  };
+  if (Array.isArray(raw)) {
+    if (raw.length === 0) return '-';
+    return raw.map((item) => labelFor(item) ?? String(item)).join('、');
+  }
   const dictCode =
     field.dictCode ||
     ((field.props as any)?.dictInfo?.dictCode as string | undefined);
-  if (dictCode) {
-    const opt = optionsOf({ ...field, dictCode } as FormFieldModel).find(
-      (o) => String(o.value) === String(raw),
-    );
-    if (opt) return opt.label;
+  if (
+    dictCode ||
+    [
+      'cascader',
+      'checkbox',
+      'inputSelect',
+      'radio',
+      'radioButtonGroup',
+      'select',
+      'transfer',
+      'tree',
+    ].includes(type)
+  ) {
+    const label = labelFor(raw);
+    if (label !== undefined) return label;
+  }
+  if (type === 'richEditor' || type === 'richText') {
+    const text = String(raw ?? '')
+      .replaceAll(/<[^>]+>/g, '')
+      .trim();
+    return text || '-';
   }
   const formatted = formatDateValue(raw, field);
   return formatted ?? raw ?? '-';

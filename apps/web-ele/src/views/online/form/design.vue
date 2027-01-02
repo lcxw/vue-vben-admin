@@ -76,6 +76,11 @@ import {
 } from '../../system/shared/helpers';
 import EditCanvas from './designer/EditCanvas.vue';
 import EventPanel from './designer/EventPanel.vue';
+import {
+  defaultPresetProps,
+  isPresetKind,
+  presetDefaultSpan,
+} from './designer/presets';
 import PropertyPanel from './designer/PropertyPanel.vue';
 import QueryCanvas from './designer/QueryCanvas.vue';
 import StylePanel from './designer/StylePanel.vue';
@@ -640,10 +645,18 @@ function resolveTargetParent(parentKey?: string): DesignWidget[] | undefined {
   if (!key) return undefined;
   const hit = findChildList(formDoc.widgetList, key);
   if (hit && isContainerKind(hit.child.widgetType)) {
-    // Tabs 直接作为落点时，默认落到第一个页签面板内，避免把字段放到页签数组里。
-    if (hit.child.widgetType === 'tabs') {
+    // Tabs / 折叠面板直接作为落点时，默认落到第一个面板内，避免把字段放到面板数组里。
+    if (
+      hit.child.widgetType === 'tabs' ||
+      hit.child.widgetType === 'collapse'
+    ) {
       const panels = (hit.child.children ??= []);
-      if (panels.length === 0) panels.push(createTabPanel('页签1'));
+      if (panels.length === 0)
+        panels.push(
+          createTabPanel(
+            hit.child.widgetType === 'collapse' ? '分组1' : '页签1',
+          ),
+        );
       const first = panels[0];
       if (first) {
         first.children ??= [];
@@ -685,9 +698,16 @@ function createTabPanel(label: string): DesignWidget {
 function addTabPanel(key: string) {
   if (!doc.value) return;
   const hit = findChildList(doc.value.widgetList, key);
-  if (!hit || hit.child.widgetType !== 'tabs') return;
+  if (
+    !hit ||
+    (hit.child.widgetType !== 'tabs' && hit.child.widgetType !== 'collapse')
+  )
+    return;
   const panels = (hit.child.children ??= []);
-  const panel = createTabPanel(`页签${panels.length + 1}`);
+  const isCollapse = hit.child.widgetType === 'collapse';
+  const panel = createTabPanel(
+    isCollapse ? `分组${panels.length + 1}` : `页签${panels.length + 1}`,
+  );
   panels.push(panel);
   selection.value = { kind: 'condition', key: panel.key };
   activeTab.value = 'property';
@@ -760,6 +780,10 @@ function addWidgetKind(kind: string, parentKey?: string) {
     if (kindTyped === 'tabs') {
       widget.children = [createTabPanel('页签1')];
       widget.span = 24;
+    } else if (kindTyped === 'collapse') {
+      widget.children = [createTabPanel('分组1')];
+      widget.props = defaultPresetProps('collapse');
+      widget.span = 24;
     } else if (kindTyped === 'title') {
       widget.props = { showBar: true, fontSize: 14 };
     } else if (kindTyped === 'card') {
@@ -780,6 +804,9 @@ function addWidgetKind(kind: string, parentKey?: string) {
   } else if (kindTyped === 'dataTable') {
     widget.props = { subTableKey: '', title: '' };
     widget.span = 24;
+  } else if (isPresetKind(kindTyped)) {
+    widget.props = defaultPresetProps(kindTyped);
+    widget.span = presetDefaultSpan(kindTyped);
   }
   const parent = resolveTargetParent(parentKey);
   (parent ?? doc.value.widgetList).push(widget);
@@ -1638,6 +1665,10 @@ onMounted(() => {
                   <ElOption label="柱状图" value="bar" />
                   <ElOption label="折线图" value="line" />
                   <ElOption label="饼图" value="pie" />
+                  <ElOption label="散点图" value="scatter" />
+                  <ElOption label="漏斗图" value="funnel" />
+                  <ElOption label="雷达图" value="radar" />
+                  <ElOption label="仪表盘" value="gauge" />
                 </ElSelect>
                 <ElSelect
                   v-model="chart.dimension"

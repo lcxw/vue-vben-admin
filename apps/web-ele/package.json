@@ -46,13 +46,17 @@
     "bpmn-js": "catalog:",
     "dayjs": "catalog:",
     "element-plus": "catalog:",
+    "jsbarcode": "^3.12.3",
     "markstream-vue": "2.0.25",
     "pinia": "catalog:",
+    "qrcode": "catalog:",
     "vue": "catalog:",
     "vue-router": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {
+    "@types/jsbarcode": "^3.12.3",
+    "@types/qrcode": "catalog:",
     "unplugin-element-plus": "catalog:"
   }
 }

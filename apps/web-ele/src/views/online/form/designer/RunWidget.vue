@@ -1,4 +1,6 @@
 <script lang="ts" setup>
+import type { RefMeta } from '../../run/meta';
+
 import { computed, ref, watch } from 'vue';
 
 import {
@@ -15,11 +17,12 @@ import {
   ElSwitch,
 } from 'element-plus';
 
-import type { RefMeta } from '../../run/meta';
-import { joinCsv, joinLabels, splitCsv } from '../../run/meta';
 import RefDialog from '../../run/components/RefDialog.vue';
 import RefTreeDialog from '../../run/components/RefTreeDialog.vue';
 import UserSelect from '../../run/components/UserSelect.vue';
+import { joinCsv, joinLabels, splitCsv } from '../../run/meta';
+import { isPresetKind } from './presets';
+import PresetWidget from './PresetWidget.vue';
 
 const props = withDefaults(
   defineProps<{
@@ -54,14 +57,13 @@ const emit = defineEmits<{
   'update:modelValue': [value: any];
 }>();
 
-const type = computed(() => props.widget?.widgetType || props.widget?.type || 'input');
+const type = computed(
+  () => props.widget?.widgetType || props.widget?.type || 'input',
+);
 const propsCfg = computed(() => props.widget?.props || {});
 const isDisabled = computed(() => props.disabled || props.preview);
 const isSelect = computed(
-  () =>
-    type.value === 'select' ||
-    type.value === 'dictSelect' ||
-    type.value === 'tree',
+  () => type.value === 'select' || type.value === 'dictSelect',
 );
 const noSelectOptions = computed(
   () => isSelect.value && (props.options || []).length === 0,
@@ -105,7 +107,8 @@ const value = computed<any>({
   get: () => props.modelValue,
   set: (v) => {
     emit('update:modelValue', v);
-    const extra = pendingLabel === undefined ? undefined : { label: pendingLabel };
+    const extra =
+      pendingLabel === undefined ? undefined : { label: pendingLabel };
     pendingLabel = undefined;
     emit('change', v, extra);
   },
@@ -210,14 +213,16 @@ const refTitle = computed(
         :disabled="isDisabled"
         @click="openRefDialog"
       />
-      <ElButton v-if="!isDisabled" size="small" type="primary" plain @click="openRefDialog">
+      <ElButton
+        v-if="!isDisabled"
+        size="small"
+        type="primary"
+        plain
+        @click="openRefDialog"
+      >
         选择
       </ElButton>
-      <ElButton
-        v-if="!isDisabled && modelValue"
-        size="small"
-        @click="clearRef"
-      >
+      <ElButton v-if="!isDisabled && modelValue" size="small" @click="clearRef">
         清空
       </ElButton>
     </div>
@@ -231,14 +236,16 @@ const refTitle = computed(
         :disabled="isDisabled"
         @click="openRefDialog"
       />
-      <ElButton v-if="!isDisabled" size="small" type="primary" plain @click="openRefDialog">
+      <ElButton
+        v-if="!isDisabled"
+        size="small"
+        type="primary"
+        plain
+        @click="openRefDialog"
+      >
         选择
       </ElButton>
-      <ElButton
-        v-if="!isDisabled && modelValue"
-        size="small"
-        @click="clearRef"
-      >
+      <ElButton v-if="!isDisabled && modelValue" size="small" @click="clearRef">
         清空
       </ElButton>
     </div>
@@ -252,14 +259,16 @@ const refTitle = computed(
         :disabled="isDisabled"
         @click="openTreeDialog"
       />
-      <ElButton v-if="!isDisabled" size="small" type="primary" plain @click="openTreeDialog">
+      <ElButton
+        v-if="!isDisabled"
+        size="small"
+        type="primary"
+        plain
+        @click="openTreeDialog"
+      >
         选择
       </ElButton>
-      <ElButton
-        v-if="!isDisabled && modelValue"
-        size="small"
-        @click="clearRef"
-      >
+      <ElButton v-if="!isDisabled && modelValue" size="small" @click="clearRef">
         清空
       </ElButton>
     </div>
@@ -397,6 +406,16 @@ const refTitle = computed(
     <div v-else-if="type === 'divider'" class="lunar-divider">
       {{ props.widget?.label || '分组标题' }}
     </div>
+
+    <PresetWidget
+      v-else-if="isPresetKind(type)"
+      :disabled="isDisabled"
+      :model-value="modelValue"
+      :options="options"
+      :preview="preview"
+      :widget="widget"
+      @update:model-value="(v: any) => (value = v)"
+    />
 
     <ElInput
       v-else

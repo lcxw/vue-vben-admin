@@ -840,12 +840,18 @@ importers:
       element-plus:
         specifier: 'catalog:'
         version: 2.14.5(vue@3.5.48(typescript@6.0.3))
+      jsbarcode:
+        specifier: ^3.12.3
+        version: 3.12.3
       markstream-vue:
         specifier: 2.0.25
         version: 2.0.25(vue-i18n@11.7.3(vue@3.5.48(typescript@6.0.3)))(vue@3.5.48(typescript@6.0.3))
       pinia:
         specifier: ^4.1.1
         version: 4.1.1(@vue/devtools-api@8.2.1)(typescript@6.0.3)(vue@3.5.48(typescript@6.0.3))
+      qrcode:
+        specifier: 'catalog:'
+        version: 1.5.4
       vue:
         specifier: 3.5.48
         version: 3.5.48(typescript@6.0.3)
@@ -856,6 +862,12 @@ importers:
         specifier: 'catalog:'
         version: 4.4.3
     devDependencies:
+      '@types/jsbarcode':
+        specifier: ^3.12.3
+        version: 3.12.3
+      '@types/qrcode':
+        specifier: 'catalog:'
+        version: 1.5.6
       unplugin-element-plus:
         specifier: 'catalog:'
         version: 0.11.2(magic-string@1.5.4)(magicast@0.5.5)(oxc-parser@0.162.0)(rolldown@1.6.0)
@@ -5782,6 +5794,10 @@ packages:
   '@types/html-minifier-terser@7.0.2':
     resolution: {integrity: sha512-mm2HqV22l8lFQh4r2oSsOEVea+m0qqxEmwpc9kC1p/XzmjLWrReR9D/GRs8Pex2NX/imyEH9c5IU/7tMBQCHOA==}
 
+  '@types/jsbarcode@3.12.3':
+    resolution: {integrity: sha512-Pj9Ve+nGkpMgehbNfOXbjvp9ow/sTrOqYFHRE19EjQcNVoZ6JMs6DtKENBytndEU/yd3rntpSbRFQCHpKxXCrw==}
+    deprecated: This is a stub types definition. jsbarcode provides its own type definitions, so you do not need this installed.
+
   '@types/json-bigint@1.0.4':
     resolution: {integrity: sha512-ydHooXLbOmxBbubnA7Eh+RpBzuaIiQjh8WGJYQB50JFGFrdxW7JzVlyEV7fAXw0T2sqJ1ysTneJbiyNLqZRAag==}
 
@@ -8784,6 +8800,9 @@ packages:
   js-yaml@5.6.2:
     resolution: {integrity: sha512-sdRI1lX9CcF2TGbGBgpzy7A4+IBwOKVtasPmXuU/L/vrW2IJABgSUpsZu0+N1OoSSsIgarWLaFCR7VvqQv2/5w==}
     hasBin: true
+
+  jsbarcode@3.12.3:
+    resolution: {integrity: sha512-CuHU9hC6dPsHF5oVFMo8NW76uQVjH4L22CsP4hW+dNnGywJHC/B0ThA1CTDVLnxKLrrpYdicBLnd2xsgTfRnvg==}
 
   jsdoc-type-pratt-parser@7.2.0:
     resolution: {integrity: sha512-dh140MMgjyg3JhJZY/+iEzW+NO5xR2gpbDFKHqotCmexElVntw7GjWjt511+C/Ef02RU5TKYrJo/Xlzk+OLaTw==}
@@ -15333,6 +15352,10 @@ snapshots:
 
   '@types/html-minifier-terser@7.0.2': {}
 
+  '@types/jsbarcode@3.12.3':
+    dependencies:
+      jsbarcode: 3.12.3
+
   '@types/json-bigint@1.0.4': {}
 
   '@types/json-schema@7.0.15': {}
@@ -15383,7 +15406,7 @@ snapshots:
 
   '@types/qrcode@1.5.6':
     dependencies:
-      '@types/node': 26.2.0
+      '@types/node': 26.6.12
 
   '@types/qs@6.15.1': {}
 
@@ -18576,6 +18599,8 @@ snapshots:
   js-yaml@5.6.2:
     dependencies:
       argparse: 3.0.5
+
+  jsbarcode@3.12.3: {}
 
   jsdoc-type-pratt-parser@7.2.0: {}
 

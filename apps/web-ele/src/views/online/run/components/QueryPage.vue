@@ -229,7 +229,15 @@ function isPlainFilter(widget: DesignWidget): boolean {
 }
 
 function defaultFor(widget: DesignWidget) {
-  if (widget.filterType === 3 || widget.filterType === 4 || widget.dictMultiple)
+  if (
+    widget.filterType === 3 ||
+    widget.filterType === 4 ||
+    widget.dictMultiple ||
+    ['checkbox', 'transfer'].includes(String(widget.widgetType)) ||
+    (widget.widgetType === 'cascader' && widget.props?.multiple) ||
+    (widget.widgetType === 'tree' &&
+      (widget.props?.multiple || widget.dictMultiple))
+  )
     return [];
   if (widget.widgetType === 'switch') return false;
   return undefined;

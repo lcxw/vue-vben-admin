@@ -10,8 +10,18 @@ import type { FormSubTable } from '#/api/online/types';
 
 import { computed, onBeforeUnmount, ref } from 'vue';
 
-import { ElButton, ElFormItem, ElImage, ElTabPane, ElTabs } from 'element-plus';
+import {
+  ElButton,
+  ElCollapse,
+  ElCollapseItem,
+  ElFormItem,
+  ElImage,
+  ElTabPane,
+  ElTabs,
+} from 'element-plus';
 
+import { isPresetDisplayKind } from './presets';
+import PresetWidget from './PresetWidget.vue';
 import RunWidget from './RunWidget.vue';
 import { styleToObject } from './script';
 import {
@@ -112,6 +122,9 @@ const titleStyle = computed(() => {
 const showBar = computed(() => widget.value.props?.showBar !== false);
 
 const titlePanels = computed(() => widget.value.children ?? []);
+
+/** 设计态折叠面板全部展开，便于拖拽编辑。 */
+const titlePanelKeys = computed(() => titlePanels.value.map((p) => p.key));
 
 const isDisplay = computed(() => isNonFieldKind(kind.value));
 
@@ -552,6 +565,10 @@ onBeforeUnmount(cleanupResize);
       </div>
     </div>
 
+    <template v-else-if="isPresetDisplayKind(kind)">
+      <PresetWidget :widget="widget" preview />
+    </template>
+
     <ElFormItem
       v-else
       :label="widget.label"
@@ -760,6 +777,70 @@ onBeforeUnmount(cleanupResize);
         </div>
       </ElTabPane>
     </ElTabs>
+  </div>
+
+  <!-- 折叠面板容器：children 为多个面板节点，每个面板有自己的 label 和 children -->
+  <div
+    v-else-if="kind === 'collapse'"
+    class="node-container node-collapse"
+    :class="{ 'is-selected': selected, 'is-mobile-hidden': mobileHidden }"
+    :style="{ gridColumn: `span ${spanOf(widget)}` }"
+    @click.stop="onSelect"
+  >
+    <div class="container-head">
+      <span class="container-title">{{ widget.label }}</span>
+      <div class="cell-actions">
+        <button title="新增面板" @click.stop="emit('addTab', widget.key)">
+          ＋面板
+        </button>
+        <button title="复制" @click.stop="onDuplicate">⧉</button>
+        <button title="删除" @click.stop="onRemove">×</button>
+      </div>
+    </div>
+    <ElCollapse
+      :accordion="Boolean(widget.props?.accordion)"
+      :model-value="titlePanelKeys"
+    >
+      <ElCollapseItem
+        v-for="panel in titlePanels"
+        :key="panel.key"
+        :name="panel.key"
+        :title="panel.label"
+      >
+        <div
+          class="node-grid"
+          :class="{
+            'is-selected':
+              selectedKind === 'condition' && selectedKey === panel.key,
+          }"
+          @click.stop="emit('select', 'condition', panel.key)"
+          @dragover="onZoneDragOver"
+          @drop="onZoneDrop($event, panel.key)"
+        >
+          <WidgetNode
+            v-for="child in panel.children"
+            :key="child.key"
+            :detail-mode="detailMode"
+            :doc="doc"
+            :mobile-mode="mobileMode"
+            :parent-key="panel.key"
+            :selected-key="selectedKey"
+            :selected-kind="selectedKind"
+            :widget="child"
+            @add-tab="(k) => emit('addTab', k)"
+            @add-widget="(k, p) => emit('addWidget', k, p)"
+            @drop-field="(f, p) => emit('dropField', f, p)"
+            @duplicate-widget="(k) => emit('duplicateWidget', k)"
+            @remove-widget="(k) => emit('removeWidget', k)"
+            @select="(k, key) => emit('select', k, key)"
+            @update-cell="(w, c) => emit('updateCell', w, c)"
+          />
+          <div v-if="!panel.children?.length" class="node-empty">
+            拖入字段或组件到本面板
+          </div>
+        </div>
+      </ElCollapseItem>
+    </ElCollapse>
   </div>
 
   <!-- 标题栏 -->

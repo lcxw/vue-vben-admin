@@ -1,3 +1,5 @@
+import type { PresetDisplayKind, PresetInputKind } from './presets';
+
 import type {
   FormDesignTableWidget,
   FormFieldModel,
@@ -8,11 +10,14 @@ import type {
   FormWidgetStyle,
 } from '#/api/online/types';
 
+import { isPresetKind, withPresetDefaults } from './presets';
+
 export type WidgetKind =
   | 'block'
   | 'button'
   | 'card'
   | 'checkbox'
+  | 'collapse'
   | 'dataTable'
   | 'date'
   | 'dateRange'
@@ -36,12 +41,15 @@ export type WidgetKind =
   | 'textarea'
   | 'title'
   | 'tree'
-  | 'userSelect';
+  | 'userSelect'
+  | PresetDisplayKind
+  | PresetInputKind;
 
 /** 布局容器 / 展示组件类型（可递归承载子控件） */
 export const CONTAINER_KINDS: WidgetKind[] = [
   'block',
   'card',
+  'collapse',
   'tableContainer',
   'tabs',
   'title',
@@ -49,11 +57,32 @@ export const CONTAINER_KINDS: WidgetKind[] = [
 
 /** 纯展示/动作类控件：不绑定数据字段，不进入回填/校验/保存载荷。 */
 export const NON_FIELD_KINDS: WidgetKind[] = [
+  'badge',
+  'barcode',
   'button',
+  'carousel',
+  'commonList',
+  'dataCard',
+  'dataProgressCard',
   'dataTable',
+  'dataViewTable',
   'divider',
+  'iframe',
   'image',
+  'imageCard',
+  'link',
+  'map',
+  'pivotTable',
+  'progressBar',
+  'progressCircle',
+  'qrcode',
+  'richText',
+  'statistic',
+  'steps',
+  'tag',
   'text',
+  'timeline',
+  'video',
 ];
 
 export function isContainerKind(kind?: string): boolean {
@@ -619,6 +648,38 @@ export const WIDGET_CATALOG: Array<{
     desc: '是/否、启用/停用',
   },
   {
+    kind: 'inputSelect',
+    label: '输入下拉',
+    icon: '⇩',
+    group: '查询条件',
+    filterDefault: 2,
+    desc: '可输入过滤或直接创建选项',
+  },
+  {
+    kind: 'cascader',
+    label: '级联选择',
+    icon: '≣',
+    group: '查询条件',
+    filterDefault: 1,
+    desc: '省市区、分类等层级枚举',
+  },
+  {
+    kind: 'tree',
+    label: '树形选择',
+    icon: '🌲',
+    group: '查询条件',
+    filterDefault: 1,
+    desc: '字典树/层级数据下拉选择',
+  },
+  {
+    kind: 'timePicker',
+    label: '时间选择',
+    icon: '◔',
+    group: '查询条件',
+    filterDefault: 1,
+    desc: '固定时间点（HH:mm:ss）',
+  },
+  {
     kind: 'textarea',
     label: '多行文本',
     icon: '¶',
@@ -683,6 +744,111 @@ export const WIDGET_CATALOG: Array<{
     desc: '自关联上级，树形弹窗选择',
   },
   {
+    kind: 'slider',
+    label: '滑块',
+    icon: '━',
+    group: '编辑控件',
+    desc: '滑动选择数值',
+  },
+  {
+    kind: 'colorPicker',
+    label: '颜色选择',
+    icon: '🎨',
+    group: '编辑控件',
+    desc: '选择颜色，输出 HEX/RGB/HSL',
+  },
+  {
+    kind: 'radioButtonGroup',
+    label: '按钮单选',
+    icon: '▣',
+    group: '编辑控件',
+    desc: '按钮样式单选组',
+  },
+  {
+    kind: 'rate',
+    label: '评分',
+    icon: '★',
+    group: '编辑控件',
+    desc: '星级评分，支持半星与文案',
+  },
+  {
+    kind: 'stepper',
+    label: '步进器',
+    icon: '⇅',
+    group: '编辑控件',
+    desc: '带加减按钮的数字输入',
+  },
+  {
+    kind: 'inputSelect',
+    label: '输入下拉',
+    icon: '⇩',
+    group: '编辑控件',
+    desc: '可输入过滤或创建选项的下拉',
+  },
+  {
+    kind: 'cascader',
+    label: '级联选择',
+    icon: '≣',
+    group: '编辑控件',
+    desc: '层级数据逐级选择',
+  },
+  {
+    kind: 'tree',
+    label: '树形选择',
+    icon: '🌲',
+    group: '编辑控件',
+    desc: '树形结构下拉选择',
+  },
+  {
+    kind: 'timePicker',
+    label: '时间选择',
+    icon: '◔',
+    group: '编辑控件',
+    desc: '时分秒时间选择器',
+  },
+  {
+    kind: 'timeSelect',
+    label: '时间下拉',
+    icon: '⌚',
+    group: '编辑控件',
+    desc: '按步长选择时间点',
+  },
+  {
+    kind: 'calendar',
+    label: '日历选择',
+    icon: '📅',
+    group: '编辑控件',
+    desc: '月历视图点选日期',
+  },
+  {
+    kind: 'transfer',
+    label: '穿梭框',
+    icon: '⇄',
+    group: '编辑控件',
+    desc: '左右穿梭多选',
+  },
+  {
+    kind: 'upload',
+    label: '文件上传',
+    icon: '⇪',
+    group: '编辑控件',
+    desc: '选择/上传附件，逗号分隔存储',
+  },
+  {
+    kind: 'richEditor',
+    label: '富文本编辑',
+    icon: '✎',
+    group: '编辑控件',
+    desc: '带工具栏的富文本录入',
+  },
+  {
+    kind: 'signature',
+    label: '签名板',
+    icon: '✍',
+    group: '编辑控件',
+    desc: '画布手写签名，输出图片数据',
+  },
+  {
     kind: 'block',
     label: '基础块',
     icon: '□',
@@ -705,6 +871,14 @@ export const WIDGET_CATALOG: Array<{
     group: '布局容器',
     layout: true,
     desc: '多面板标签页，每个面板为一个分组块',
+  },
+  {
+    kind: 'collapse',
+    label: '折叠面板',
+    icon: '≡',
+    group: '布局容器',
+    layout: true,
+    desc: '手风琴/多面板折叠容器，内部可放字段',
   },
   {
     kind: 'tableContainer',
@@ -737,6 +911,174 @@ export const WIDGET_CATALOG: Array<{
     group: '展示组件',
     layout: true,
     desc: '操作按钮，点击可触发已配置事件脚本',
+  },
+  {
+    kind: 'link',
+    label: '超链接',
+    icon: '🔗',
+    group: '展示组件',
+    layout: true,
+    desc: '文字链接，运行期点击跳转',
+  },
+  {
+    kind: 'tag',
+    label: '标签',
+    icon: '🏷',
+    group: '展示组件',
+    layout: true,
+    desc: '状态/分类标签，支持多种主题色',
+  },
+  {
+    kind: 'badge',
+    label: '徽标',
+    icon: '●',
+    group: '展示组件',
+    layout: true,
+    desc: '消息数字或小红点徽标',
+  },
+  {
+    kind: 'statistic',
+    label: '统计数值',
+    icon: 'Σ',
+    group: '展示组件',
+    layout: true,
+    desc: '标题 + 数值展示，支持千分位与前后缀',
+  },
+  {
+    kind: 'progressBar',
+    label: '进度条',
+    icon: '▬',
+    group: '展示组件',
+    layout: true,
+    desc: '线性进度展示',
+  },
+  {
+    kind: 'progressCircle',
+    label: '环形进度',
+    icon: '◯',
+    group: '展示组件',
+    layout: true,
+    desc: '环形进度展示',
+  },
+  {
+    kind: 'timeline',
+    label: '时间线',
+    icon: '☰',
+    group: '展示组件',
+    layout: true,
+    desc: '纵向时间节点列表',
+  },
+  {
+    kind: 'steps',
+    label: '步骤条',
+    icon: '⇉',
+    group: '展示组件',
+    layout: true,
+    desc: '展示流程步骤与当前进度',
+  },
+  {
+    kind: 'imageCard',
+    label: '图片卡片',
+    icon: '🖼',
+    group: '展示组件',
+    layout: true,
+    desc: '图片 + 标题 + 描述卡片',
+  },
+  {
+    kind: 'carousel',
+    label: '轮播图',
+    icon: '🎠',
+    group: '展示组件',
+    layout: true,
+    desc: '多图轮播展示',
+  },
+  {
+    kind: 'video',
+    label: '视频',
+    icon: '▶',
+    group: '展示组件',
+    layout: true,
+    desc: '视频播放器',
+  },
+  {
+    kind: 'iframe',
+    label: '内嵌页面',
+    icon: '🌐',
+    group: '展示组件',
+    layout: true,
+    desc: 'iframe 嵌入外部页面',
+  },
+  {
+    kind: 'richText',
+    label: '富文本展示',
+    icon: '¶',
+    group: '展示组件',
+    layout: true,
+    desc: '展示富文本 HTML 内容',
+  },
+  {
+    kind: 'qrcode',
+    label: '二维码',
+    icon: '▩',
+    group: '展示组件',
+    layout: true,
+    desc: '按文本生成二维码',
+  },
+  {
+    kind: 'barcode',
+    label: '条形码',
+    icon: '|||',
+    group: '展示组件',
+    layout: true,
+    desc: '按文本生成 CODE128/EAN13 等条形码',
+  },
+  {
+    kind: 'dataCard',
+    label: '数据卡片',
+    icon: '▣',
+    group: '展示组件',
+    layout: true,
+    desc: 'KPI 指标卡片，支持前缀后缀、趋势与说明',
+  },
+  {
+    kind: 'dataProgressCard',
+    label: '进度卡片',
+    icon: '◪',
+    group: '展示组件',
+    layout: true,
+    desc: '带进度条的指标卡片',
+  },
+  {
+    kind: 'commonList',
+    label: '通用列表',
+    icon: '≔',
+    group: '展示组件',
+    layout: true,
+    desc: '标题 + 列表项（标题/内容/时间）',
+  },
+  {
+    kind: 'dataViewTable',
+    label: '数据视图表',
+    icon: '▤',
+    group: '展示组件',
+    layout: true,
+    desc: '按 JSON 列定义与数据行渲染静态表格',
+  },
+  {
+    kind: 'pivotTable',
+    label: '透视表',
+    icon: '▥',
+    group: '展示组件',
+    layout: true,
+    desc: '按行/列维度交叉聚合计数值并显示合计',
+  },
+  {
+    kind: 'map',
+    label: '地图',
+    icon: '🗺',
+    group: '展示组件',
+    layout: true,
+    desc: '按经纬度嵌入地图预览并展示地址',
   },
   {
     kind: 'dataTable',
@@ -1134,6 +1476,9 @@ function normalizeWidget(
     autoFillJson: w.autoFillJson || model?.autoFillJson,
     variableName: w.variableName || undefined,
   };
+  if (isPresetKind(widgetType)) {
+    widget.props = withPresetDefaults(widgetType, widget.props);
+  }
   if (isContainerKind(widgetType)) {
     widget.children = childRaw.map((c, i) => normalizeWidget(c, i, fieldByKey));
     applyContainerDefaults(widget);
@@ -1159,10 +1504,15 @@ function applyContainerDefaults(widget: DesignWidget) {
     props.tableCols ??= 2;
     props.cellGap ??= 8;
   }
+  if (widget.widgetType === 'collapse') {
+    props.accordion ??= false;
+  }
   widget.props = props;
   if (!widget.label && widget.widgetType === 'block') widget.label = '基础块';
   if (!widget.label && widget.widgetType === 'card') widget.label = '卡片';
   if (!widget.label && widget.widgetType === 'tabs') widget.label = '标签页';
+  if (!widget.label && widget.widgetType === 'collapse')
+    widget.label = '折叠面板';
   if (!widget.label && widget.widgetType === 'title') widget.label = '标题';
   if (!widget.label && widget.widgetType === 'tableContainer')
     widget.label = '表格容器';

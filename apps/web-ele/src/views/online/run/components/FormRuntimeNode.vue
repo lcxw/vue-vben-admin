@@ -7,10 +7,12 @@ import type {
   FormSubTable,
 } from '#/api/online/types';
 
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 
 import {
   ElButton,
+  ElCollapse,
+  ElCollapseItem,
   ElFormItem,
   ElImage,
   ElInput,
@@ -18,6 +20,8 @@ import {
   ElTabs,
 } from 'element-plus';
 
+import { isPresetDisplayKind } from '../../form/designer/presets';
+import PresetWidget from '../../form/designer/PresetWidget.vue';
 import RunWidget from '../../form/designer/RunWidget.vue';
 import { styleToObject } from '../../form/designer/script';
 import {
@@ -142,6 +146,33 @@ const titleStyle = computed(() => {
   };
 });
 const showBar = computed(() => props.field.props?.showBar !== false);
+
+/** 折叠面板默认展开全部面板；配置 defaultActive 时按其索引展开。 */
+const collapseActive = computed(() => {
+  const panels = children.value;
+  const configured = props.field.props?.defaultActive;
+  if (Array.isArray(configured) && configured.length > 0) {
+    return configured
+      .map((index: any) => panels[Number(index)])
+      .filter(Boolean)
+      .map((panel: any) => String(panel.fieldKey || panel.key || ''));
+  }
+  return panels.map((panel: any) => String(panel.fieldKey || panel.key || ''));
+});
+const collapseOpen = ref<string[]>([]);
+watch(
+  collapseActive,
+  (names) => {
+    collapseOpen.value = names;
+  },
+  { immediate: true },
+);
+
+/** 详情态需要以只读控件呈现的输入类预置组件（富文本 / 签名图片）。 */
+const DETAIL_PRESET_KINDS = new Set(['richEditor', 'signature']);
+const isDetailPreset = computed(
+  () => !container.value && DETAIL_PRESET_KINDS.has(kind.value),
+);
 
 const imageProps = computed(() => props.field.props || {});
 const imageStyle = computed(() => ({
@@ -350,6 +381,14 @@ function onChange(v: any, extra?: any) {
       <div v-else class="rt-mini-empty">未绑定子表</div>
     </div>
 
+    <!-- 预置展示组件（标签/徽标/统计/进度/时间线/步骤/二维码等） -->
+    <div
+      v-else-if="isPresetDisplayKind(kind)"
+      class="rt-display rt-preset-display"
+    >
+      <PresetWidget :widget="field" />
+    </div>
+
     <!-- 编辑态字段 -->
     <ElFormItem
       v-else-if="!container && mode === 'edit'"
@@ -406,6 +445,18 @@ function onChange(v: any, extra?: any) {
         @focus="emit('focus', field)"
       />
     </ElFormItem>
+
+    <!-- 详情态字段 -->
+    <div
+      v-else-if="!container && mode === 'detail' && isDetailPreset"
+      class="fr-detail-item"
+      :style="styleToObject(field.styleConfig)"
+    >
+      <span class="fr-di-label">{{ field.label }}</span>
+      <span class="fr-di-value">
+        <PresetWidget :disabled="true" :model-value="value" :widget="field" />
+      </span>
+    </div>
 
     <!-- 详情态字段 -->
     <div
@@ -503,6 +554,42 @@ function onChange(v: any, extra?: any) {
           </div>
         </ElTabPane>
       </ElTabs>
+    </div>
+
+    <!-- 折叠面板：children 为多个面板节点，面板 label 作为标题 -->
+    <div v-else-if="kind === 'collapse'" class="rt-container rt-collapse">
+      <div v-if="field.label" class="rt-container__head">{{ field.label }}</div>
+      <ElCollapse
+        v-model="collapseOpen"
+        :accordion="Boolean(field.props?.accordion)"
+      >
+        <ElCollapseItem
+          v-for="panel in children"
+          :key="panel.fieldKey || panel.key"
+          :name="String(panel.fieldKey || panel.key || '')"
+          :title="panel.label"
+        >
+          <div class="rt-grid">
+            <FormRuntimeNode
+              v-for="child in panel.childWidgetList ??
+              (panel as any).children ??
+              []"
+              :key="child.fieldKey || child.key"
+              :field="child"
+              :form-id="formId"
+              :exclude-id="excludeId"
+              :helpers="helpers"
+              :mode="mode"
+              @change="(f, v, extra) => emit('change', f, v, extra)"
+              @clear-ref="(f, rs) => emit('clearRef', f, rs)"
+              @click="(f) => emit('click', f)"
+              @open-pick="(f, rs) => emit('openPick', f, rs)"
+              @blur="(f) => emit('blur', f)"
+              @focus="(f) => emit('focus', f)"
+            />
+          </div>
+        </ElCollapseItem>
+      </ElCollapse>
     </div>
 
     <!-- 标题栏 -->
