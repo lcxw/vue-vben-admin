@@ -174,6 +174,9 @@ function updateJson(field: PresetFieldDef, text: string) {
           @update:model-value="(v: string) => updateJson(field, v)"
         />
 
+        <div v-if="invalid[field.key]" class="field-error">
+          JSON 格式不正确，当前修改尚未生效
+        </div>
         <div v-if="field.tip" class="field-tip">{{ field.tip }}</div>
       </ElFormItem>
     </template>
@@ -199,6 +202,13 @@ function updateJson(field: PresetFieldDef, text: string) {
   font-size: 12px;
   line-height: 1.5;
   color: var(--el-text-color-secondary);
+}
+
+.field-error {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--el-color-danger);
 }
 
 .switch-row {

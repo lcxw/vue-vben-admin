@@ -1156,6 +1156,48 @@ export function sanitizeRichHtml(input: any): string {
     .replaceAll(/javascript:/gi, '');
 }
 
+export const PRESET_TREE_OPTIONS = [
+  {
+    label: '华东',
+    value: 'east',
+    children: [
+      { label: '上海', value: 'shanghai' },
+      { label: '浙江', value: 'zhejiang' },
+    ],
+  },
+  {
+    label: '西南',
+    value: 'west',
+    children: [
+      { label: '重庆', value: 'chongqing' },
+      { label: '四川', value: 'sichuan' },
+    ],
+  },
+];
+
+export const PRESET_FLAT_OPTIONS = [
+  { label: '选项一', value: 'option1' },
+  { label: '选项二', value: 'option2' },
+  { label: '选项三', value: 'option3' },
+];
+
+/** 需要选项数据的预置输入控件：从组件面板新增时带一份可操作的演示选项。 */
+export function defaultPresetOptions(
+  kind: string,
+): Array<{ label: string; value: any; [key: string]: any }> {
+  if (kind === 'cascader' || kind === 'tree') {
+    return JSON.parse(JSON.stringify(PRESET_TREE_OPTIONS));
+  }
+  if (
+    kind === 'inputSelect' ||
+    kind === 'radioButtonGroup' ||
+    kind === 'transfer'
+  ) {
+    return JSON.parse(JSON.stringify(PRESET_FLAT_OPTIONS));
+  }
+  return [];
+}
+
 /** 默认属性（深拷贝，避免多个控件共享同一数组/对象引用）。 */
 export function defaultPresetProps(kind: PresetKind): Record<string, any> {
   const def = PRESET_DEFINITIONS[kind];

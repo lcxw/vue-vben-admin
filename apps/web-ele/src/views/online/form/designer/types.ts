@@ -665,7 +665,7 @@ export const WIDGET_CATALOG: Array<{
   },
   {
     kind: 'tree',
-    label: '树形选择',
+    label: '树形下拉',
     icon: '🌲',
     group: '查询条件',
     filterDefault: 1,
@@ -794,7 +794,7 @@ export const WIDGET_CATALOG: Array<{
   },
   {
     kind: 'tree',
-    label: '树形选择',
+    label: '树形下拉',
     icon: '🌲',
     group: '编辑控件',
     desc: '树形结构下拉选择',

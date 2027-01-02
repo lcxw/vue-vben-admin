@@ -77,6 +77,7 @@ import {
 import EditCanvas from './designer/EditCanvas.vue';
 import EventPanel from './designer/EventPanel.vue';
 import {
+  defaultPresetOptions,
   defaultPresetProps,
   isPresetKind,
   presetDefaultSpan,
@@ -806,6 +807,7 @@ function addWidgetKind(kind: string, parentKey?: string) {
     widget.span = 24;
   } else if (isPresetKind(kindTyped)) {
     widget.props = defaultPresetProps(kindTyped);
+    widget.options = defaultPresetOptions(kindTyped);
     widget.span = presetDefaultSpan(kindTyped);
   }
   const parent = resolveTargetParent(parentKey);
