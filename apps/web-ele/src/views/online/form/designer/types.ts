@@ -198,6 +198,33 @@ export function resolveDataTableColumns(
   }));
 }
 
+/**
+ * 收集设计树中业务表格（dataTable）已绑定的子表 key（edgeId 或表名）。
+ * 设计器与运行期共用：已绑定的子表按画布位置渲染，不再在页面底部重复渲染自动 Tabs。
+ */
+export function collectDataTableSubKeys(
+  widgetList: Array<Record<string, any>> | undefined,
+): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const walk = (nodes: Array<Record<string, any>> | undefined) => {
+    for (const node of nodes ?? []) {
+      if (!node) continue;
+      if (node.widgetType === 'dataTable') {
+        const key = node.props?.subTableKey;
+        if (key && !seen.has(String(key))) {
+          seen.add(String(key));
+          out.push(String(key));
+        }
+      }
+      const kids = node.childWidgetList ?? node.children;
+      if (Array.isArray(kids) && kids.length > 0) walk(kids);
+    }
+  };
+  walk(widgetList);
+  return out;
+}
+
 /** 表格容器（tableContainer）网格配置，挂在 widget.props。 */
 export interface TableContainerProps {
   /** 行数，1-12，缺省 2 */

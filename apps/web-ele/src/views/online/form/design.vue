@@ -1598,6 +1598,7 @@ onMounted(() => {
             :mobile-mode="deviceMode === 'mobile'"
             :selected-key="selectedKey"
             :selected-kind="selection.kind"
+            :sub-tables="subTables"
             @add-tab="addTabPanel"
             @add-widget="onAddWidget"
             @drop-field="onEditDropField"

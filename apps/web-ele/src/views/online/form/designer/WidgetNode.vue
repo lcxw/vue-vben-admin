@@ -6,6 +6,8 @@ import type {
   TableCellPlacement,
 } from './types';
 
+import type { FormSubTable } from '#/api/online/types';
+
 import { computed, onBeforeUnmount, ref } from 'vue';
 
 import { ElButton, ElFormItem, ElImage, ElTabPane, ElTabs } from 'element-plus';
@@ -13,8 +15,10 @@ import { ElButton, ElFormItem, ElImage, ElTabPane, ElTabs } from 'element-plus';
 import RunWidget from './RunWidget.vue';
 import { styleToObject } from './script';
 import {
+  formatDataTableWidth,
   isContainerKind,
   isNonFieldKind,
+  resolveDataTableColumns,
   resolveTableContainerLayout,
 } from './types';
 
@@ -25,6 +29,7 @@ const props = defineProps<{
   parentKey?: string;
   selectedKey?: string;
   selectedKind?: string;
+  subTables?: FormSubTable[];
   widget: DesignWidget;
 }>();
 
@@ -121,27 +126,86 @@ const imageStyle = computed(() => ({
 
 const buttonProps = computed(() => widget.value.props || {});
 
-const dataTableMeta = computed(() => {
-  const p = widget.value.props || {};
-  return p.title || p.subTableKey || '未绑定子表';
+interface DataTablePreviewColumn {
+  align: '' | 'center' | 'left' | 'right';
+  editable: boolean;
+  fieldKey: string;
+  label: string;
+  width?: number;
+  widthUnit: '%' | 'px';
+}
+
+const dataTableBoundSub = computed(() => {
+  const key = widget.value.props?.subTableKey;
+  if (!key) return undefined;
+  const list = props.subTables || [];
+  return (
+    list.find((s) => s.edgeId === key) || list.find((s) => s.tableName === key)
+  );
 });
 
-/** 设计态可见列名（优先 props.columns 可见项，兼容旧 columnKeys）。 */
-const dataTableCols = computed<string[]>(() => {
+const dataTableMeta = computed(() => {
   const p = widget.value.props || {};
+  return (
+    p.title || dataTableBoundSub.value?.title || p.subTableKey || '未绑定子表'
+  );
+});
+
+const dataTableHint = computed(() => {
+  if (!dataTableBoundSub.value) return '未绑定子表';
+  return props.detailMode ? '只读预览' : '可维护子表 · 随主表保存';
+});
+
+/** 设计态预览列：绑定子表后与运行期同一套列解析（列标题/列宽/对齐/可编辑）。 */
+const dataTableCols = computed<DataTablePreviewColumn[]>(() => {
+  const p = widget.value.props || {};
+  const sub = dataTableBoundSub.value;
+  if (sub) {
+    return resolveDataTableColumns(sub.columns, p).map((c) => ({
+      fieldKey: c.fieldKey,
+      label: c.label,
+      width: c.width,
+      widthUnit: c.widthUnit,
+      align: c.align,
+      editable: c.editable,
+    }));
+  }
   const cfgs: DataTableColumnConfig[] = Array.isArray(p.columns)
     ? p.columns
     : [];
   if (cfgs.length > 0) {
     return cfgs
       .filter((c) => c.visible !== false)
-      .map((c) => c.label || c.fieldKey);
+      .map((c) => ({
+        fieldKey: c.fieldKey,
+        label: c.label || c.fieldKey,
+        width: c.width,
+        widthUnit: c.widthUnit === '%' ? '%' : 'px',
+        align: c.align || '',
+        editable: Boolean(c.editable),
+      }));
   }
   if (Array.isArray(p.columnKeys) && p.columnKeys.length > 0) {
-    return p.columnKeys.map(String);
+    return p.columnKeys.map((key: unknown) => ({
+      fieldKey: String(key),
+      label: String(key),
+      widthUnit: 'px' as const,
+      align: '' as const,
+      editable: false,
+    }));
   }
   return [];
 });
+
+function dataTableColStyle(
+  col: DataTablePreviewColumn,
+): Record<string, string> {
+  const style: Record<string, string> = {};
+  const width = formatDataTableWidth(col.width, col.widthUnit);
+  if (width) style.width = width;
+  if (col.align) style.textAlign = col.align;
+  return style;
+}
 
 /** 表格容器网格布局（仅设计态预览，与运行时同一套解析规则）。 */
 const tableLayout = computed(() =>
@@ -437,15 +501,54 @@ onBeforeUnmount(cleanupResize);
     <div v-else-if="kind === 'dataTable'" class="design-table">
       <div class="design-table__head">
         <span class="design-table__title">{{ dataTableMeta }}</span>
-        <span class="design-table__hint">只读业务表格</span>
+        <span class="design-table__hint">{{ dataTableHint }}</span>
       </div>
-      <div v-if="dataTableCols.length" class="design-table__cols">
-        <span v-for="col in dataTableCols" :key="col" class="design-table__col">
-          {{ col }}
-        </span>
-      </div>
-      <div v-else class="design-table__rows">
-        <span v-for="i in 3" :key="i" class="design-table__row"></span>
+      <template v-if="dataTableCols.length">
+        <div v-if="!detailMode" class="design-table__toolbar">
+          <span class="design-table__add">＋ 新增</span>
+        </div>
+        <div class="design-table__scroll">
+          <table class="design-table__grid">
+            <thead>
+              <tr>
+                <th
+                  v-for="col in dataTableCols"
+                  :key="col.fieldKey"
+                  :style="dataTableColStyle(col)"
+                >
+                  {{ col.label }}
+                </th>
+                <th v-if="!detailMode" class="design-table__op">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="ri in 2" :key="ri">
+                <td
+                  v-for="col in dataTableCols"
+                  :key="col.fieldKey"
+                  :style="dataTableColStyle(col)"
+                >
+                  <span
+                    v-if="col.editable && !detailMode"
+                    class="design-table__input"
+                  ></span>
+                  <span v-else class="design-table__cell"></span>
+                </td>
+                <td v-if="!detailMode" class="design-table__op">
+                  <span class="design-table__link">编辑</span>
+                  <span class="design-table__link is-danger">删除</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </template>
+      <div v-else class="design-table__empty">
+        {{
+          widget.props?.subTableKey
+            ? '请配置展示列'
+            : '请在右侧属性面板绑定子表'
+        }}
       </div>
     </div>
 
@@ -996,30 +1099,87 @@ onBeforeUnmount(cleanupResize);
   color: #909399;
 }
 
-.design-table__cols {
+.design-table__toolbar {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  justify-content: flex-end;
+  margin-bottom: 6px;
 }
 
-.design-table__col {
-  padding: 2px 8px;
+.design-table__add {
+  padding: 2px 10px;
   font-size: 11px;
+  color: #fff;
+  background: #409eff;
+  border-radius: 4px;
+}
+
+.design-table__scroll {
+  overflow-x: auto;
+}
+
+.design-table__grid {
+  width: 100%;
+  border-collapse: collapse;
+  background: #fff;
+  border: 1px solid #ebeef5;
+  border-radius: 6px;
+}
+
+.design-table__grid th,
+.design-table__grid td {
+  padding: 6px 10px;
+  font-size: 12px;
+  text-align: left;
+  border-bottom: 1px solid #ebeef5;
+}
+
+.design-table__grid th {
+  font-weight: 500;
   color: #606266;
+  background: #f8f8f9;
+}
+
+.design-table__cell {
+  display: inline-block;
+  width: 56px;
+  height: 8px;
   background: #f2f3f5;
   border-radius: 3px;
 }
 
-.design-table__rows {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+.design-table__input {
+  display: inline-block;
+  width: 76px;
+  height: 20px;
+  vertical-align: middle;
+  background: #fff;
+  border: 1px solid #dcdfe6;
+  border-radius: 4px;
 }
 
-.design-table__row {
-  height: 12px;
-  background: #f2f3f5;
-  border-radius: 3px;
+.design-table__op {
+  width: 84px;
+  color: #409eff;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.design-table__link + .design-table__link {
+  margin-left: 8px;
+}
+
+.design-table__link.is-danger {
+  color: #f56c6c;
+}
+
+.design-table__empty {
+  padding: 12px;
+  font-size: 12px;
+  color: #909399;
+  text-align: center;
+  background: #f5f7fa;
+  border: 1px dashed #e4e7ed;
+  border-radius: 4px;
 }
 
 /* 移动端预览中标记「移动端隐藏」的控件：仍可选中编辑，但弱化展示 */

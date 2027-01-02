@@ -76,7 +76,11 @@ import {
   fireEvent,
   styleToObject,
 } from '../form/designer/script';
-import { isContainerKind, isNonFieldKind } from '../form/designer/types';
+import {
+  collectDataTableSubKeys,
+  isContainerKind,
+  isNonFieldKind,
+} from '../form/designer/types';
 import FormRuntimeNode from './components/FormRuntimeNode.vue';
 import QueryPage from './components/QueryPage.vue';
 import {
@@ -244,9 +248,9 @@ const rowOperations = computed<FormOperation[]>(() =>
 const canSave = computed(
   () => canAction(render.value, 'edit') || canAction(render.value, 'add'),
 );
-/** 从表行操作权限：新增/编辑走 edit，删除走 delete。 */
-const canSubEdit = computed(() => canAction(render.value, 'edit'));
-const canSubDelete = computed(() => canAction(render.value, 'delete'));
+/** 从表草稿行随主表一起保存：新增/编辑/删除与主表保存权限一致（add | edit）。 */
+const canSubEdit = computed(() => canSave.value);
+const canSubDelete = computed(() => canSave.value);
 
 function optionsOf(
   field: FormFieldModel,
@@ -662,6 +666,19 @@ const helpers: RuntimeHelpers = {
     if (!row) return;
     row[fieldKey] = value;
   },
+  canEditSub: () => canSubEdit.value,
+  openSubEditor: (edgeId, rowIndex) => {
+    const sub = findSubTable(edgeId);
+    if (!sub) return;
+    const rows = subRowsMap.value[sub.edgeId] ?? [];
+    openSubDialog(sub, rowIndex === undefined ? undefined : rows[rowIndex]);
+  },
+  removeSubRow: (edgeId, rowIndex) => {
+    const sub = findSubTable(edgeId);
+    if (!sub) return;
+    const row = (subRowsMap.value[sub.edgeId] ?? [])[rowIndex];
+    if (row) void deleteSubRow(sub, row);
+  },
 };
 
 async function load() {
@@ -976,6 +993,8 @@ function clearRef(rs: FormRefSelect) {
 // ---- 编辑表单（主子表：主表区 + 从表 Tabs，借鉴橙单编辑页产品形态） ----
 async function loadForEdit() {
   const pk = route.query.pk as string;
+  subRowsMap.value = {};
+  subLoaded.value = {};
   fireEvent(
     render.value?.design?.formEventList,
     'beforeLoadFormData',
@@ -1031,8 +1050,31 @@ async function loadForEdit() {
 
 /** 从表 Tabs（render 从 ONE_TO_MANY 关系边自动推导） */
 const subTables = computed(() => render.value?.design?.subTables ?? []);
+/** 已被业务表格（dataTable）绑定的子表：按画布位置渲染，不在底部重复渲染 Tabs。 */
+const unboundSubTables = computed(() => {
+  const bound = new Set(collectDataTableSubKeys(rootWidgets.value as any));
+  return subTables.value.filter(
+    (s) => !bound.has(s.edgeId) && !(s.tableName && bound.has(s.tableName)),
+  );
+});
 /** 从表行数据：edgeId → rows（v6 为本地草稿行，随主表一次性提交；旧协议为逐行保存结果） */
 const subRowsMap = ref<Record<string, Array<Record<string, unknown>>>>({});
+/** 从表是否已成功加载：编辑态防止加载失败时保存误清空旧行 */
+const subLoaded = ref<Record<string, boolean>>({});
+let localRowSeq = 0;
+function newLocalRowKey(): string {
+  localRowSeq += 1;
+  return `__rid_${Date.now()}_${localRowSeq}`;
+}
+/** 草稿行稳定标识：服务端行用主键，新建未保存行用临时 _rid。 */
+function subRowIdentity(row?: null | Record<string, unknown>): unknown {
+  return row?.id ?? row?._dataId ?? row?._rid ?? null;
+}
+function findSubTable(edgeKey: string): FormSubTable | undefined {
+  return subTables.value.find(
+    (s) => s.edgeId === edgeKey || (s.tableName && s.tableName === edgeKey),
+  );
+}
 
 /**
  * 从表在保存载荷中的 key：
@@ -1051,9 +1093,10 @@ async function loadSubRows(
   subTableData?: RunSubTablePayload,
 ) {
   const key = subPayloadKey(sub);
-  // v6：优先用 detail 返回的 _subTables 回显
-  if (key && subTableData?.[key]) {
+  // v6：优先用 detail 返回的 _subTables 回显（空数组也视为已加载，保存时可清空旧行）
+  if (key && subTableData && Array.isArray(subTableData[key])) {
     subRowsMap.value[sub.edgeId] = subTableData[key];
+    subLoaded.value[sub.edgeId] = true;
     return;
   }
   // 旧协议：通过 dialogFormId 查询（v5 兼容）
@@ -1099,7 +1142,7 @@ function openSubDialog(sub: FormSubTable, row?: Record<string, unknown>) {
     return;
   }
   dlgSub.value = sub;
-  dlgPk.value = row ? (row.id ?? row._dataId ?? null) : null;
+  dlgPk.value = row ? subRowIdentity(row) : null;
   dlgData.value = row ? { ...row } : { [sub.fkColumn]: editPk.value ?? '' };
   normalizePickerDates(dlgData.value, sub.columns ?? []);
   const rowLabels = (row?._labels ?? {}) as Record<string, unknown>;
@@ -1151,17 +1194,22 @@ async function saveSubDialog() {
   // v6 聚合保存：只更新本地草稿行，随主表一次性提交，不逐行落库
   if (key) {
     const rows = [...(subRowsMap.value[sub.edgeId] ?? [])];
-    if (dlgPk.value === null || dlgPk.value === undefined) {
-      rows.push({ ...dlgData.value });
+    const editingKey = dlgPk.value;
+    if (editingKey === null || editingKey === undefined) {
+      rows.push({ ...dlgData.value, _rid: newLocalRowKey() });
     } else {
-      const idx = rows.findIndex((r) => (r.id ?? r._dataId) === dlgPk.value);
+      const idx = rows.findIndex((r) => subRowIdentity(r) === editingKey);
       if (idx === -1) {
-        rows.push({ ...dlgData.value });
+        rows.push({ ...dlgData.value, _rid: newLocalRowKey() });
       } else {
-        rows[idx] = { ...dlgData.value };
+        const rid = rows[idx]?._rid;
+        rows[idx] = rid
+          ? { ...dlgData.value, _rid: rid }
+          : { ...dlgData.value };
       }
     }
     subRowsMap.value[sub.edgeId] = rows;
+    subLoaded.value[sub.edgeId] = true;
     dlgVisible.value = false;
     return;
   }
@@ -1188,9 +1236,11 @@ async function deleteSubRow(sub: FormSubTable, row: Record<string, unknown>) {
   const key = subPayloadKey(sub);
   // v6 聚合保存：本地草稿行直接移除，随主表一次性提交
   if (key) {
+    const target = subRowIdentity(row);
     subRowsMap.value[sub.edgeId] = (subRowsMap.value[sub.edgeId] ?? []).filter(
-      (r) => (r.id ?? r._dataId) !== (row.id ?? row._dataId),
+      (r) => subRowIdentity(r) !== target,
     );
+    subLoaded.value[sub.edgeId] = true;
     return;
   }
   // 旧协议：逐行删除
@@ -1208,7 +1258,7 @@ async function deleteSubRow(sub: FormSubTable, row: Record<string, unknown>) {
 
 /**
  * 汇总从表草稿行到保存载荷：key = 从表表名(1:N) / 桥接表名(M:N)；
- * 没有任何可提交的从表行时返回 undefined（JSON 存储模式/旧协议不传该字段）。
+ * 新建态与已加载的从表都会下发（含空数组，便于清空旧行）；无任何 v6 从表时返回 undefined。
  */
 /** 把行内任意 ISO UTC 时间串按本地时区转为后端可写入的日期/时间文本（隐藏列也能覆盖）。 */
 function normalizeIsoDateValues(row: Record<string, any>) {
@@ -1234,15 +1284,18 @@ function buildSubTablePayload(): RunSubTablePayload | undefined {
   for (const sub of subTables.value) {
     const key = subPayloadKey(sub);
     if (!key) continue;
+    // 编辑态只下发成功加载过的从表，避免加载失败时把旧从表行误清空；新建态全部下发。
+    if (editPk.value && !subLoaded.value[sub.edgeId]) continue;
     const rows = (subRowsMap.value[sub.edgeId] ?? []).map((row) => {
       const clean = { ...row };
       Reflect.deleteProperty(clean, '_labels');
+      Reflect.deleteProperty(clean, '_rid');
       // 详情回显的从表日期为 ISO 时间串，提交前按列类型转成 YYYY-MM-DD，避免数据库拒绝。
       normalizePickerDates(clean, sub.columns ?? []);
       normalizeIsoDateValues(clean);
       return clean;
     });
-    if (rows.length > 0) payload[key] = rows;
+    payload[key] = rows;
   }
   return Object.keys(payload).length > 0 ? payload : undefined;
 }
@@ -1268,6 +1321,7 @@ async function onSaveEdit() {
     editScope(),
   );
   try {
+    const isCreate = !editPk.value;
     const data: Record<string, unknown> = { ...editData.value };
     // 详情回显的内部字段不随主表提交
     delete data._subTables;
@@ -1280,15 +1334,17 @@ async function onSaveEdit() {
       ...(subTables ? { subTables } : {}),
     } as Parameters<typeof runSave>[0]);
     fireEvent(render.value?.design?.formEventList, 'afterSave', editScope());
-    // 新增主表后：留在本页进入"编辑模式"，从表 Tabs 变为可维护（先主后从）
-    if (!editPk.value && returnedPk) {
+    // 新建：主表与从表已在同一请求内落库，保存后切到编辑态并回读服务端数据回显。
+    if (
+      isCreate &&
+      returnedPk !== undefined &&
+      returnedPk !== null &&
+      returnedPk !== ''
+    ) {
       editPk.value = returnedPk;
       await router.replace({
         query: { ...route.query, pk: String(returnedPk) },
       });
-      await loadAllSubRows();
-      ElMessage.success('主表已保存，可继续维护从表数据');
-      return;
     }
     ElMessage.success('保存成功');
     await loadForEdit();
@@ -1322,11 +1378,16 @@ async function onSubmitFlow() {
   if (!render.value || !submitEntryId.value) return;
   submitting.value = true;
   try {
+    const data: Record<string, unknown> = { ...editData.value };
+    delete data._subTables;
+    delete data._labels;
+    const subTables = buildSubTablePayload();
     const vo = await submitOnlineForm({
       formId: render.value.formId,
       entryId: submitEntryId.value,
       title: submitTitle.value || undefined,
-      data: { ...editData.value },
+      data,
+      ...(subTables ? { subTables } : {}),
       pkValue:
         editPk.value === null || editPk.value === undefined
           ? undefined
@@ -1460,14 +1521,11 @@ onBeforeUnmount(() => {
             <ElButton @click="onCancel">取消</ElButton>
           </div>
 
-          <!-- 从表 Tabs（主子表编辑，零配置由关系推导） -->
-          <div v-if="subTables.length" class="fr-subtables">
-            <div v-if="!editPk" class="fr-sub-locked">
-              保存主表记录后，可在此维护从表数据
-            </div>
-            <ElTabs v-else>
+          <!-- 从表 Tabs（主子表编辑，零配置由关系推导；已绑定业务表格的子表按画布位置渲染，不在此重复） -->
+          <div v-if="unboundSubTables.length" class="fr-subtables">
+            <ElTabs>
               <ElTabPane
-                v-for="sub in subTables"
+                v-for="sub in unboundSubTables"
                 :key="sub.edgeId"
                 :label="sub.title"
               >
@@ -1496,7 +1554,7 @@ onBeforeUnmount(() => {
                   <tbody>
                     <tr
                       v-for="(srow, si) in subRowsMap[sub.edgeId] ?? []"
-                      :key="si"
+                      :key="String(subRowIdentity(srow) ?? si)"
                     >
                       <td
                         v-for="f in subListFields(sub)"
@@ -1558,10 +1616,10 @@ onBeforeUnmount(() => {
                 详情表单未配置字段
               </div>
             </div>
-            <div v-if="subTables.length" class="fr-subtables">
+            <div v-if="unboundSubTables.length" class="fr-subtables">
               <ElTabs>
                 <ElTabPane
-                  v-for="sub in subTables"
+                  v-for="sub in unboundSubTables"
                   :key="sub.edgeId"
                   :label="sub.title"
                 >
@@ -1579,7 +1637,7 @@ onBeforeUnmount(() => {
                     <tbody>
                       <tr
                         v-for="(srow, si) in subRowsMap[sub.edgeId] ?? []"
-                        :key="si"
+                        :key="String(subRowIdentity(srow) ?? si)"
                       >
                         <td
                           v-for="f in subListFields(sub)"
@@ -1745,7 +1803,7 @@ onBeforeUnmount(() => {
         >
           <!-- 外键列只读展示（由主表带入） -->
           <span v-if="f.fieldKey === dlgSub?.fkColumn" class="fr-fk-static">{{
-            dlgData[f.fieldKey]
+            dlgData[f.fieldKey] || (!editPk ? '保存时自动关联' : '')
           }}</span>
           <!-- 子表行内控件统一复用 RunWidget（字典/引用/人员/日期/数字等） -->
           <RunWidget
@@ -2047,16 +2105,6 @@ onBeforeUnmount(() => {
 
 .fr-subtables {
   margin-top: 24px;
-}
-
-.fr-sub-locked {
-  padding: 14px;
-  font-size: 13px;
-  color: var(--el-text-color-secondary);
-  text-align: center;
-  background: var(--el-fill-color-light);
-  border: 1px dashed var(--el-border-color);
-  border-radius: 6px;
 }
 
 .fr-sub-toolbar {

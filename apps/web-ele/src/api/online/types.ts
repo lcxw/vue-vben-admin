@@ -223,6 +223,8 @@ export interface OnlineFormSubmitReq {
   businessKey?: string;
   /** 物理表模式编辑态已存在记录的主键 */
   pkValue?: number | string;
+  /** 物理表模式从表/桥接表聚合数据（随主表同事务保存） */
+  subTables?: RunSubTablePayload;
 }
 
 export interface OnlineFormSubmitVO {

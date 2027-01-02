@@ -49,6 +49,12 @@ export interface RuntimeHelpers {
     fieldKey: string,
     value: any,
   ) => void;
+  /** 编辑态是否允许维护子表草稿行（新增/编辑/删除随主表一起保存） */
+  canEditSub?: () => boolean;
+  /** 打开子表行编辑弹窗（不传行下标为新增） */
+  openSubEditor?: (edgeId: string, rowIndex?: number) => void;
+  /** 移除子表草稿行（旧协议直接删除） */
+  removeSubRow?: (edgeId: string, rowIndex: number) => void;
 }
 
 const props = withDefaults(
@@ -163,6 +169,26 @@ const boundRows = computed(() => {
   if (!boundSubTable.value || !props.helpers.subRowsOf) return [];
   return props.helpers.subRowsOf(boundSubTable.value.edgeId) || [];
 });
+/** 编辑态可维护子表行：显示新增按钮与操作列（详情态保持纯只读）。 */
+const dataTableEditable = computed(
+  () => props.mode === 'edit' && Boolean(props.helpers.canEditSub?.()),
+);
+
+function onAddSubRow() {
+  if (boundSubTable.value) {
+    props.helpers.openSubEditor?.(boundSubTable.value.edgeId);
+  }
+}
+function onEditSubRow(rowIndex: number) {
+  if (boundSubTable.value) {
+    props.helpers.openSubEditor?.(boundSubTable.value.edgeId, rowIndex);
+  }
+}
+function onRemoveSubRow(rowIndex: number) {
+  if (boundSubTable.value) {
+    props.helpers.removeSubRow?.(boundSubTable.value.edgeId, rowIndex);
+  }
+}
 
 /** 表头/单元格列样式：列宽（px / %）+ 对齐方式。 */
 function columnStyle(col: {
@@ -231,10 +257,24 @@ function onChange(v: any, extra?: any) {
       </ElButton>
     </div>
 
-    <!-- 业务表格：绑定已有子表的只读数据 -->
+    <!-- 业务表格：绑定已有子表；编辑态可直接新增/编辑/删除子表行（随主表一起保存） -->
     <div v-else-if="kind === 'dataTable'" class="rt-data-table">
-      <div v-if="field.props?.title" class="rt-container__head">
-        {{ field.props.title }}
+      <div
+        v-if="field.props?.title || (dataTableEditable && boundSubTable)"
+        class="rt-data-table__bar"
+      >
+        <span v-if="field.props?.title" class="rt-data-table__title">
+          {{ field.props.title }}
+        </span>
+        <ElButton
+          v-if="dataTableEditable && boundSubTable"
+          class="rt-data-table__add"
+          size="small"
+          type="primary"
+          @click="onAddSubRow"
+        >
+          新增
+        </ElButton>
       </div>
       <table v-if="boundSubTable && boundColumns.length" class="rt-mini-table">
         <thead>
@@ -246,6 +286,7 @@ function onChange(v: any, extra?: any) {
             >
               {{ col.label }}
             </th>
+            <th v-if="dataTableEditable" class="rt-mini-op">操作</th>
           </tr>
         </thead>
         <tbody>
@@ -276,9 +317,30 @@ function onChange(v: any, extra?: any) {
               />
               <template v-else>{{ cellText(row, col) }}</template>
             </td>
+            <td v-if="dataTableEditable" class="rt-mini-op">
+              <ElButton
+                link
+                size="small"
+                type="primary"
+                @click="onEditSubRow(ri)"
+              >
+                编辑
+              </ElButton>
+              <ElButton
+                link
+                size="small"
+                type="danger"
+                @click="onRemoveSubRow(ri)"
+              >
+                删除
+              </ElButton>
+            </td>
           </tr>
           <tr v-if="!boundRows.length">
-            <td :colspan="boundColumns.length" class="rt-mini-empty">
+            <td
+              :colspan="boundColumns.length + (dataTableEditable ? 1 : 0)"
+              class="rt-mini-empty"
+            >
               暂无数据
             </td>
           </tr>
@@ -566,6 +628,29 @@ function onChange(v: any, extra?: any) {
 
 .rt-data-table {
   margin-bottom: 16px;
+}
+
+.rt-data-table__bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.rt-data-table__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #303133;
+}
+
+.rt-data-table__add {
+  margin-left: auto;
+}
+
+.rt-mini-table .rt-mini-op {
+  width: 96px;
+  text-align: center;
+  white-space: nowrap;
 }
 
 .rt-mini-table {

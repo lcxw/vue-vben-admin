@@ -21,7 +21,8 @@ const relationLabel = computed(() => (type?: string) => {
   <div class="subtable-panel">
     <div class="subtable-head">
       <span class="subtable-title">子表配置（只读）</span>
-      <span class="subtable-sub">由关系边推导，运行期按主子表渲染；如需调整请在数据模型 / 关系设计中维护</span>
+      <span class="subtable-sub">由关系边推导；已绑定业务表格的子表在画布按组件位置所见即所得呈现，未绑定的在编辑/详情页底部自动渲染
+        Tabs；如需调整请在数据模型 / 关系设计中维护</span>
     </div>
 
     <div v-if="loading" class="subtable-empty">子表配置加载中…</div>
@@ -30,10 +31,16 @@ const relationLabel = computed(() => (type?: string) => {
     </div>
 
     <div v-else class="subtable-list">
-      <div v-for="sub in subTables" :key="sub.edgeId || sub.tableId || sub.title" class="subtable-card">
+      <div
+        v-for="sub in subTables"
+        :key="sub.edgeId || sub.tableId || sub.title"
+        class="subtable-card"
+      >
         <div class="subtable-card-head">
           <span class="subtable-card-title">{{ sub.title }}</span>
-          <span class="subtable-tag">{{ relationLabel(sub.relationType) }}</span>
+          <span class="subtable-tag">{{
+            relationLabel(sub.relationType)
+          }}</span>
           <span v-if="sub.dialogFormId" class="subtable-tag">行编辑表单 {{ sub.dialogFormId }}</span>
         </div>
         <div class="subtable-meta">
@@ -43,7 +50,11 @@ const relationLabel = computed(() => (type?: string) => {
           <span v-if="sub.bridgeTable">桥接表：{{ sub.bridgeTable }}</span>
         </div>
         <div v-if="columnsOf(sub).length" class="subtable-columns">
-          <span v-for="col in columnsOf(sub)" :key="col" class="subtable-column">
+          <span
+            v-for="col in columnsOf(sub)"
+            :key="col"
+            class="subtable-column"
+          >
             {{ col }}
           </span>
         </div>
@@ -54,8 +65,8 @@ const relationLabel = computed(() => (type?: string) => {
 
 <style scoped>
 .subtable-panel {
-  margin: 0 16px 16px;
   padding: 14px 16px;
+  margin: 0 16px 16px;
   background: #fff;
   border: 1px solid #e4e7ed;
   border-radius: 8px;
@@ -69,9 +80,11 @@ const relationLabel = computed(() => (type?: string) => {
 }
 
 .subtable-title {
+  flex: none;
   font-size: 13px;
   font-weight: 600;
   color: #303133;
+  white-space: nowrap;
 }
 
 .subtable-sub {
